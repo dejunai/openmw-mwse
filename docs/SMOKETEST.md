@@ -127,11 +127,15 @@ in vanilla) and weak (a few points of damage). They are armed when they appear (
 reach of (fight - 80) * 200 = 4000 units covers the cell), because passive-wildlife mods change the vanilla
 values. They attack the player too.
 
-**Cell data (0.1.2).** The cell has a region (`Ascadian Isles Region`: vanilla, with clear, cloudy, foggy,
+**Cell data (0.1.3).** The cell has a region (`Ascadian Isles Region`: vanilla, with clear, cloudy, foggy,
 overcast, rain and thunder, so weather follows something and mods that read `cell.region` without a nil guard
-get one), a fog density of 0.3 (the build refuses less than 0.01) and its water height at -4096 (the 0.1.1
-cell stood waist deep in water at 0: a cell that behaves like an exterior draws water at that height even
-without the "has water" flag). `build-smoketest-esp.py` enforces all three.
+get one), a fog density of 0.3 (the build refuses less than 0.01), and everything in it stands 1000 units
+above z = 0. A cell that behaves like an exterior has no water level of its own: where an interior keeps its
+water height (WHGT) the engine keeps the region, so the engine, MWSE (`cell.waterLevel`) and MGE XE all use the
+exterior level, 0, and the "has water" flag (set by the engine for such cells) and WHGT change nothing. 0.1.0 to
+0.1.2 had the floor at z = 0 and stood in the sea whatever the water height said (0.1.2 set -4096).
+`build-smoketest-esp.py` refuses a behave-like-exterior cell with no region, fog below 0.01 or any
+reference below z = 500. `coc` drops you at z = 0, under the floor; use the Go button or the hotkey.
 
 Levers (activate with the normal key): **+1 hour** (`Smoke test: time +1 hour`), **next 06:00 /
 12:00 / 18:00 / 00:00** (`Smoke: skip to 06:00`), **next weather**, **previous weather** (all ten,
@@ -149,7 +153,7 @@ records) stay in the save, unused.
 
 **Stale references (0.1.2, after the 0.1.1 playtest).** A conversion that deletes a fixture (Leave The Lights Off and No Fires in Bad Weather replace lights) leaves a dead userdata in the module's list. On 0.1.1, `F.despawn` read `ref.deleted` without a pcall and MWSE threw "sol: received nil for 'self'". That aborted spawn, so the respawn lever did nothing, and it also aborted the `save` event (Sophisticated Save System was writing a file when it happened). Every access now goes through a pcall, and the list is cleared before the references are removed.
 
-**Self-healing fixtures (0.1.2).** Converted mods delete, tombstone and replace references here, and a
+**Self-healing fixtures (0.1.2, census fixed in 0.1.3).** Converted mods delete, tombstone and replace references here, and a
 save can lose its `saved` event, so a census runs on every weather event (`weatherChangedImmediate`,
 `weatherTransitionStarted`, `weatherTransitionFinished`, `weatherCycled`) and every 1.5 s of unpaused play
 while you are in the cell. A fixture counts as present while any live reference of its record exists, enabled
@@ -194,3 +198,9 @@ reproducible byte for byte, plus `SHA256SUMS-smoketest.txt`.
 `payloadCheck`. All read-only. `runtime.lua` gains a library-log capture (two lines in `writeLib`
 and `warnOnce`) and the one `RT.diag = ...` line.
 Tests: `tests/lua/test_smoketest.lua`, `tests/py/test_smoketest_esp.py`.
+
+**Actors are clones (0.1.3).** MWSE instances an NPC or creature as a clone whose id is the record id plus a
+suffix (`Rat00000013`), so the census and the wildlife arming look a reference up by `reference.baseObject.id`.
+0.1.2 compared `reference.object.id`: the thief, mage, rat and kwama forager were "missing" at every census,
+the cell was refilled three times a minute until the limit, and the arming (which also ran before the tag table
+was filled) never happened (the log showed fight 81, not 100).

@@ -19,28 +19,39 @@ F.EXIT_ID = "omwc_smoke_exit"
 F.WEATHER = { [0] = "Clear", "Cloudy", "Foggy", "Overcast", "Rain", "Thunderstorm", "Ashstorm", "Blight", "Snow", "Blizzard" }
 F.PRESET_HOURS = { 6, 12, 18, 0 }
 
--- id, position inside the cell (the floor is at z = 0, the cell centre, where `coc` puts you, is free)
+-- A cell that behaves like an exterior has no water level of its own: the slot that holds WHGT in an interior holds
+-- the region there, and the engine, MWSE (cell.waterLevel) and MGE XE all use the exterior level, 0. So the whole
+-- cell sits F.BASE_Z above it (the 0.1.0-0.1.2 floor at z = 0 stood in the sea). `coc` drops you at z = 0, under the
+-- floor: use the MCM button or the hotkey (positionCell) to get in.
+F.BASE_Z = 1000
+
+-- id, position inside the cell (x, y, and z above the cell's floor, which is at F.BASE_Z)
 F.FIXTURES = {
     -- LTLO: whitelisted lights (ids contain lantern / streetlight), meshes LTLO has off models for
-    { id = "omwc_smoke_lantern_de", x = -360, y = 300, z = 0, tag = "ltlo" },
-    { id = "omwc_smoke_lantern_paper", x = -180, y = 300, z = 0, tag = "ltlo" },
-    { id = "omwc_smoke_streetlight", x = 0, y = 300, z = 0, tag = "ltlo" },
+    { id = "omwc_smoke_lantern_de", x = -360, y = 300, z = F.BASE_Z + 0, tag = "ltlo" },
+    { id = "omwc_smoke_lantern_paper", x = -180, y = 300, z = F.BASE_Z + 0, tag = "ltlo" },
+    { id = "omwc_smoke_streetlight", x = 0, y = 300, z = F.BASE_Z + 0, tag = "ltlo" },
     -- No Fires in Bad Weather: fires (ids contain torch / firepit)
-    { id = "omwc_smoke_torch", x = 180, y = 300, z = 0, tag = "nfibw" },
-    { id = "omwc_smoke_firepit", x = 360, y = 300, z = 0, tag = "nfibw" },
+    { id = "omwc_smoke_torch", x = 180, y = 300, z = F.BASE_Z + 0, tag = "nfibw" },
+    { id = "omwc_smoke_firepit", x = 360, y = 300, z = F.BASE_Z + 0, tag = "nfibw" },
     -- Thieves Pickpocket and Mage Robes: NPCs (dressed in the plugin: common shirt, pants, shoes; the mage a robe)
-    { id = "omwc_smoke_npc_thief", x = -200, y = -250, z = 0, rot = 0, tag = "npc" },
-    { id = "omwc_smoke_npc_mage", x = 200, y = -250, z = 0, rot = 0, tag = "npc" },
+    { id = "omwc_smoke_npc_thief", x = -200, y = -250, z = F.BASE_Z + 0, rot = 0, tag = "npc" },
+    { id = "omwc_smoke_npc_mage", x = 200, y = -250, z = F.BASE_Z + 0, rot = 0, tag = "npc" },
     -- Wildlife Attacks NPCs Too: two weak vanilla creatures the mod lists (rat, kwama forager), one next to each NPC.
     -- Crabs and ducks are not on its list and never fight in vanilla, so they test nothing. These two are armed on
     -- arrival (fight 100, so the mod's reach of (fight - 80) * 200 = 4000 units covers the cell) whatever a
     -- passive-wildlife mod in the load order did to the vanilla records. Both hit for a few points at most.
-    { id = "rat", x = -120, y = -250, z = 0, rot = 1.57, tag = "wildlife" },
-    { id = "kwama forager", x = 280, y = -250, z = 0, rot = 4.71, tag = "wildlife" },
+    { id = "rat", x = -120, y = -250, z = F.BASE_Z + 0, rot = 1.57, tag = "wildlife" },
+    { id = "kwama forager", x = 280, y = -250, z = F.BASE_Z + 0, rot = 4.71, tag = "wildlife" },
     -- Mage Robes and Shield Unequipper: the items
-    { id = "omwc_smoke_robe", x = -100, y = -100, z = 4, tag = "items" },
-    { id = "omwc_smoke_shield", x = 100, y = -100, z = 4, tag = "items" },
+    { id = "omwc_smoke_robe", x = -100, y = -100, z = F.BASE_Z + 4, tag = "items" },
+    { id = "omwc_smoke_shield", x = 100, y = -100, z = F.BASE_Z + 4, tag = "items" },
 }
+
+-- record ids of the wildlife fixtures (mobileActivated can fire before createReference returns, so the arming
+-- looks the record up instead of waiting for the tag table to be filled)
+local wildlifeIds = {}
+for _, f in ipairs(F.FIXTURES) do if f.tag == "wildlife" then wildlifeIds[f.id:lower()] = true end end
 
 local LEVERS = { omwc_lever_time_hour = "hour", omwc_lever_time_preset = "preset", omwc_lever_wx_next = "wxnext",
     omwc_lever_wx_prev = "wxprev", omwc_lever_respawn = "respawn" }
@@ -101,6 +112,18 @@ local function live(ref)
     return ok and not deleted
 end
 F.live = live
+
+-- id of the record a reference was made from, lower case. MWSE clones an NPC or creature when it creates one, and the
+-- clone's own id is the record id plus a suffix ("Rat00000013", "omwc_smoke_npc_thief0000000B"); baseObject is the
+-- record. 0.1.2 matched ref.object.id, so the four actors were "missing" at every census and the cell was refilled
+-- three times a minute.
+function F.baseId(ref)
+    local ok, id = pcall(function()
+        local o = ref.baseObject or ref.object
+        return o and o.id
+    end)
+    return ok and tostring(id or "?"):lower() or "?"
+end
 
 local function remove(ref)
     if not live(ref) then return end
@@ -169,7 +192,7 @@ function F.census()
         local ok, keep = pcall(function() return ref.sourceMod == nil and not ref.deleted end)
         if ok and keep then
             created = created + 1
-            local id = tostring(ref.object and ref.object.id or "?"):lower()
+            local id = F.baseId(ref)
             local e = byId[id]
             if not e then e = { n = 0, on = 0 }; byId[id] = e end
             e.n = e.n + 1
@@ -286,7 +309,7 @@ end
 -- mobileActivated: arm the wildlife fixtures so Wildlife Attacks NPCs Too has something that fights
 function F.onMobileActivated(e)
     local ref = e and e.reference
-    if ref and tags[ref] == "wildlife" and e.mobile then
+    if ref and ref.sourceMod == nil and e.mobile and wildlifeIds[F.baseId(ref)] then
         pcall(function() e.mobile.fight = F.WILDLIFE_FIGHT end)
     end
 end
@@ -426,7 +449,7 @@ function F.goTo(config, save)
         rot = tes3.player.orientation and tes3.player.orientation.z or 0 }
     F.origin = o
     if config then config.returnTo = o; if save then save() end end
-    tes3.positionCell({ reference = tes3.player, cell = F.cell(), position = { 0, 0, 8 }, orientation = { 0, 0, 0 } })
+    tes3.positionCell({ reference = tes3.player, cell = F.cell(), position = { 0, 0, F.BASE_Z + 8 }, orientation = { 0, 0, 0 } })
     return true
 end
 

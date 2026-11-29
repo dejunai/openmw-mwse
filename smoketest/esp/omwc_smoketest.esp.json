@@ -447,7 +447,7 @@
    ]
   },
   "region": "Ascadian Isles Region",
-  "water_height": -4096.0,
+  "water_height": 0.0,
   "atmosphere_data": {
    "ambient_color": [
     110,
@@ -478,7 +478,7 @@
     "translation": [
      0.0,
      0.0,
-     0.0
+     1000.0
     ],
     "rotation": [
      0.0,
@@ -494,7 +494,7 @@
     "translation": [
      -400.0,
      -520.0,
-     0.0
+     1000.0
     ],
     "rotation": [
      0.0,
@@ -510,7 +510,7 @@
     "translation": [
      -200.0,
      -520.0,
-     0.0
+     1000.0
     ],
     "rotation": [
      0.0,
@@ -526,7 +526,7 @@
     "translation": [
      0.0,
      -520.0,
-     0.0
+     1000.0
     ],
     "rotation": [
      0.0,
@@ -542,7 +542,7 @@
     "translation": [
      200.0,
      -520.0,
-     0.0
+     1000.0
     ],
     "rotation": [
      0.0,
@@ -558,7 +558,7 @@
     "translation": [
      400.0,
      -520.0,
-     0.0
+     1000.0
     ],
     "rotation": [
      0.0,
@@ -574,7 +574,7 @@
     "translation": [
      0.0,
      520.0,
-     0.0
+     1000.0
     ],
     "rotation": [
      0.0,

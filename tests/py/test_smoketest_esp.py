@@ -89,12 +89,14 @@ class SmokeEspJson(unittest.TestCase):
         self.assertEqual(self.by_id["omwc_smoke_robe"]["data"]["clothing_type"], "Robe")
         self.assertEqual(self.by_id["omwc_smoke_shield"]["data"]["armor_type"], "Shield")
 
-    def test_cell_has_a_region_fog_and_no_visible_water(self):
+    def test_cell_has_a_region_fog_and_sits_above_the_sea(self):
         c = [r for r in self.data if r["type"] == "Cell"][0]
         self.assertEqual(c["region"], "Ascadian Isles Region")   # vanilla, has rain and thunder for No Fires in Bad Weather
         self.assertGreaterEqual(c["atmosphere_data"]["fog_density"], 0.01)
-        self.assertLessEqual(c["water_height"], -1024.0)          # 0.1.1 stood waist deep in water at 0.0
         self.assertNotIn("HAS_WATER", c["data"]["flags"])
+        # a cell that behaves like an exterior uses water level 0 whatever WHGT says (0.1.0-0.1.2 stood in the sea)
+        for ref in c["references"]:
+            self.assertGreaterEqual(ref["translation"][2], 500.0, ref["id"])
 
     def test_npcs_are_dressed_in_vanilla_clothes(self):
         for i, need in (("omwc_smoke_npc_thief", 3), ("omwc_smoke_npc_mage", 4)):
@@ -201,16 +203,19 @@ class SmokeEspLimits(unittest.TestCase):
         del c["region"]
         self.assertEqual(b.validate(recs), [])
 
-    def test_validator_rejects_water_at_the_floor_unless_wanted(self):
+    def test_validator_rejects_references_near_the_sea_in_a_like_exterior_cell(self):
         b = load_builder()
         src = json.loads(JSON_PATH.read_text(encoding="utf-8"))
         recs = copy.deepcopy(src)
-        self._cell(recs)["water_height"] = 0.0
-        self.assertTrue(any("water" in m for m in b.validate(recs)))
+        self.assertEqual(b.validate(recs), [])
+        self._cell(recs)["references"][0]["translation"][2] = 0.0
+        self.assertTrue(any("water level is 0" in m for m in b.validate(recs)))
+        # a real interior is not affected: WHGT works there
         recs = copy.deepcopy(src)
         c = self._cell(recs)
-        c["water_height"] = 0.0
-        c["data"]["flags"] = "IS_INTERIOR | BEHAVES_LIKE_EXTERIOR | HAS_WATER"
+        c["data"]["flags"] = "IS_INTERIOR"
+        del c["region"]
+        c["references"][0]["translation"][2] = 0.0
         self.assertEqual(b.validate(recs), [])
 
     def test_validator_rejects_fixed_size_overflows(self):

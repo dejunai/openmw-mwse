@@ -43,10 +43,12 @@ HEADER_DESC_LIMIT = 256
 #  - every cell needs a fog density of at least MIN_FOG_DENSITY (zero fog breaks some mods and shaders);
 #  - a cell that behaves like an exterior needs a region: weather, sounds and many mods read the region
 #    without a nil guard, and with no region the weather has nothing to follow;
-#  - such a cell is drawn with water at WHGT even without the "has water" flag, so with no water wanted
-#    the height must sit far below the floor (MAX_DRY_WATER_HEIGHT or lower) instead of at 0.
+#  - such a cell has no water level of its own: in the engine the WHGT slot holds the region there, and the
+#    engine, MWSE (cell.waterLevel) and MGE XE all use the exterior level, 0, whatever WHGT and the "has water"
+#    flag say (the engine sets the flag itself). The 0.1.0-0.1.2 floor at z = 0 stood in the sea. With no water
+#    wanted, every reference must sit at least MIN_DRY_Z above 0.
 MIN_FOG_DENSITY = 0.01
-MAX_DRY_WATER_HEIGHT = -1024.0
+MIN_DRY_Z = 500.0
 
 # Record types we emit (or may add later) that carry a FNAM display name.
 FNAM_TYPES = frozenset({
@@ -156,7 +158,7 @@ def _cell_flags(rec):
 
 
 def validate_cell(rec):
-    """Return messages for cell rules (fog, region, water); see MIN_FOG_DENSITY above."""
+    """Return messages for cell rules (fog, region, height above the sea); see MIN_FOG_DENSITY above."""
     errors = []
     name = rec.get("name") or "(exterior cell)"
     flags = _cell_flags(rec)
@@ -171,10 +173,15 @@ def validate_cell(rec):
             errors.append("Cell %s: behaves like an exterior but has no region (mods read it without a nil guard)" % name)
         else:
             _overflow(errors, rec, "region", region, REGION_LIMIT)
-        wh = rec.get("water_height")
-        if "HAS_WATER" not in flags and (not isinstance(wh, (int, float)) or wh > MAX_DRY_WATER_HEIGHT):
-            errors.append("Cell %s: no water wanted, but water_height %r is above %s (it is still drawn in a cell that behaves like an exterior)"
-                          % (name, wh, MAX_DRY_WATER_HEIGHT))
+        low = []
+        for ref in rec.get("references") or []:
+            tr = ref.get("translation") if isinstance(ref, dict) else None
+            z = tr[2] if isinstance(tr, (list, tuple)) and len(tr) == 3 else None
+            if not isinstance(z, (int, float)) or isinstance(z, bool) or z < MIN_DRY_Z:
+                low.append("%s (z %r)" % (ref.get("id") if isinstance(ref, dict) else "?", z))
+        if low:
+            errors.append("Cell %s: behaves like an exterior, so its water level is 0 whatever WHGT says; these references are below z %s "
+                          "and would stand in water: %s" % (name, MIN_DRY_Z, ", ".join(low)))
     return errors
 
 

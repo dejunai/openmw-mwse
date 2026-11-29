@@ -92,7 +92,9 @@ local function created(cell) return refsOf(cell, function(r) return r.sourceMod 
 local FIXIDS = { omwc_smoke_lantern_de = 1, omwc_smoke_lantern_paper = 1, omwc_smoke_streetlight = 1, omwc_smoke_torch = 1,
     omwc_smoke_firepit = 1, omwc_smoke_npc_thief = 1, omwc_smoke_npc_mage = 1, rat = 1, ["kwama forager"] = 1, omwc_smoke_robe = 1,
     omwc_smoke_shield = 1 }
-local function fixtureRefs(cell) return refsOf(cell, function(r) return r.sourceMod == nil and FIXIDS[r.object.id] end) end
+-- the record a reference was made from (MWSE instances actors as clones: "Rat00000013"; baseObject is the record)
+local function bid(r) return (r.baseObject or r.object).id end
+local function fixtureRefs(cell) return refsOf(cell, function(r) return r.sourceMod == nil and FIXIDS[bid(r)] end) end
 
 -- boot omwcompat + LTLO; the smoke test is OFF (no config) ----------------------------------------
 dofile("Data Files/MWSE/mods/mwsuite/openmw/LeaveTheLightsOff/main.lua")
@@ -287,6 +289,12 @@ check(refsOf(test, function(r) return r.sourceMod == ESP end) == 6, "the plugin'
 local fx = require(ST .. ".fixtures")
 check(#fx.spawned == FIX, "module tracks " .. FIX .. " spawned references")
 check(W.config.omwcompat_smoketest.returnTo and W.config.omwcompat_smoketest.returnTo.cell == "Balmora", "return point stored in the mod's own config")
+-- a cell that behaves like an exterior has water level 0 whatever WHGT says: player and fixtures stand well above it
+check(player.position.z >= 500, "player arrives above the sea (z " .. tostring(player.position.z) .. ")")
+local lowest = 1e9
+for _, r in ipairs(test._refs) do if r.sourceMod == nil and r.position.z < lowest then lowest = r.position.z end end
+check(lowest >= 500, "every fixture stands above the sea (lowest z " .. tostring(lowest) .. ")")
+check(fx.census().missing and #fx.census().missing == 0, "census finds all " .. FIX .. " fixtures, the cloned actors included")
 rep = require(ST .. ".runner").run("mcm", 200, 10)
 mock.frames(200, 1 / 60)
 check(verdict("world", "lights in this cell") == "PASS", "light census sees the cell's lights: " .. tostring(select(2, verdict("world", "lights in this cell"))))
@@ -320,7 +328,7 @@ local mwseHealBefore = #W.logs
 local function killFix(id)
     local n = 0
     for _, r in ipairs(test._refs) do
-        if r.sourceMod == nil and r.object.id == id and not r._gone then r:delete(); n = n + 1 end
+        if r.sourceMod == nil and bid(r) == id and not r._gone then r:delete(); n = n + 1 end
     end
     return n
 end
@@ -332,8 +340,8 @@ end
 -- wildlife is armed when its mobile appears; nothing else is touched
 local ratRef, npcRef
 for _, r in ipairs(test._refs) do
-    if r.sourceMod == nil and r.object.id == "rat" and not r._gone then ratRef = r end
-    if r.sourceMod == nil and r.object.id == "omwc_smoke_npc_mage" and not r._gone then npcRef = r end
+    if r.sourceMod == nil and bid(r) == "rat" and not r._gone then ratRef = r end
+    if r.sourceMod == nil and bid(r) == "omwc_smoke_npc_mage" and not r._gone then npcRef = r end
 end
 local ratMob, npcMob = { fight = 30 }, { fight = 30 }
 mock.fire("mobileActivated", { reference = ratRef, mobile = ratMob })
@@ -360,7 +368,7 @@ check(fixtureRefs(test) == FIX, "periodic check refills within 2 s of play")
 -- a conversion disabling a fixture (No Fires in Bad Weather in rain) is not a loss
 local before = W.created or 0
 for _, r in ipairs(test._refs) do
-    if r.sourceMod == nil and r.object.id == "omwc_smoke_torch" and not r._gone then r:disable() end
+    if r.sourceMod == nil and bid(r) == "omwc_smoke_torch" and not r._gone then r:disable() end
 end
 mock.fire("weatherChangedImmediate", {})
 mock.frames(240, 1 / 60)
@@ -410,7 +418,7 @@ fx.spawned[3] = expire(fx.spawned[3])
 local okLeave = pcall(function() tes3.positionCell({ reference = player, cell = ext, position = { 11, 22, 33 } }) end)
 check(okLeave, "leaving does not throw on a stale reference")
 check(created(test) == 0, "no fixture left after leaving")
-tes3.positionCell({ reference = player, cell = test, position = { 0, 0, 8 } })
+tes3.positionCell({ reference = player, cell = test, position = { 0, 0, 1008 } })
 check(fixtureRefs(test) == FIX, "fixtures return when we come back")
 
 section("test cell: NFiBW-style weather and LTLO night in the cell")

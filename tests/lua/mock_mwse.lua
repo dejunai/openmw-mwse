@@ -250,6 +250,16 @@ function M.install(opts)
             local r = M.placeRef(cell, o.id, { pp[1] or pp.x, pp[2] or pp.y, pp[3] or pp.z },
                 { sourceMod = nil, sourceFormId = 0 })
             r.sourceMod, r.sourceFormId = nil, 0
+            -- like MWSE: an NPC or creature is instanced as a clone whose id is the record id plus a suffix
+            -- ("Rat00000013"); baseObject is the record. Other objects are used as they are.
+            if o.objectType == OT.npc or o.objectType == OT.creature then
+                local c = setmetatable({}, objMT)
+                for k, v in pairs(o) do c[k] = v end
+                M.cloneCounter = (M.cloneCounter or 18) + 1
+                c.id = o.id .. string.format("%08X", M.cloneCounter)
+                c._clone = true
+                r.baseObject, r.object = o, c
+            end
             local po = p.orientation or {}
             r.orientation = setmetatable({ x = po[1] or po.x or 0, y = po[2] or po.y or 0, z = po[3] or po.z or 0 }, vecMT)
             if p.scale then r.scale = p.scale end
