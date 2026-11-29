@@ -104,8 +104,7 @@ the normal mod archive.
 **Cell type: an interior flagged "behave like exterior".** Weather, the sun and the sky only apply in
 exteriors and in interiors with that flag. A real exterior would need a grid location (and a landscape
 or the player falls through the void), would stream the surrounding real cells and could collide with
-other mods' cells. The flagged interior is isolated, loads instantly, `coc "OMWC Smoke Test"` puts you
-in its centre, and the converted mods treat it as an exterior (`isQuasiExterior`, `hasSky`): LTLO
+other mods' cells. The flagged interior is isolated, loads instantly, and the converted mods treat it as an exterior (`isQuasiExterior`, `hasSky`): LTLO
 schedules its lights there and the weather checks of No Fires in Bad Weather and LTLO run. Weather
 follows the region you came from and can be forced; it is restored when you leave.
 
@@ -166,8 +165,9 @@ creatures' fight value) goes to the library log as `[smoketest cell] ...`, never
 fixture lines, errors split into ours / caused by the cell / other, memory hints) with personal paths shortened.
 
 Teleporting: MCM **Go to the test cell** remembers where you were (in memory and in the mod's config, so
-it works after a reload), **Return** or the exit door brings you back; `coc "OMWC Smoke Test"` also
-works and the fixtures appear on arrival by any means.
+it works after a reload) and lands you at z = 1008, on the floor; **Return** or the exit door brings you
+back. The fixtures appear on arrival by any means. `coc "OMWC Smoke Test"` also loads the cell, but drops
+you at z = 0, under the floor and in the water: use Go or the hotkey instead.
 
 Not verified in the engine yet (only in the mock): the exact `tes3.createReference`/`delete` behaviour
 in an inactive cell, deleting inside the `save` event, `weatherController:switchImmediate`, and how
@@ -181,7 +181,7 @@ tes3conv is looked up in `--tes3conv`, `$TES3CONV`, a conflict-tools checkout (`
 v0.4.1), then PATH. The build checks every fixed-size TES3 field first (FNAM and record ids: 32 bytes including
 the NUL, so 31 characters; cell names: 64 including NUL) and fails on overflow, so the Construction Set cannot
 silently truncate a name. It is reproducible: same JSON and tes3conv, same bytes
-(`sha256 3ebea90d8502a5d55a8fd612f847303f21546a8e80c7cd1dbd72123fb17f2420`, 3191 bytes, built with the Linux
+(`sha256 b59183528891910c6424c9660acc0ac97a803d3cf4638c8cefccbeeea0bb781e`, 3529 bytes, built with the Linux
 tes3conv 0.4.1; the Windows build should match, `--check` verifies reproducibility and a round trip on whichever
 build you use). Edit the JSON, not the .esp.
 
