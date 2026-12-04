@@ -218,7 +218,7 @@ function M.install(opts)
 
     local ev = {}
     for _, n in ipairs({ "initialized", "loaded", "save", "enterFrame", "activate", "referenceActivated", "referenceDeactivated",
-        "cellChanged", "simulate", "modConfigReady", "load", "keyDown", "keyUp", "journal", "addSound", "saved", "mobileActivated", "weatherChangedImmediate", "weatherTransitionStarted",
+        "cellChanged", "simulate", "modConfigReady", "load", "keyDown", "keyUp", "journal", "addSound", "addTempSound", "saved", "mobileActivated", "weatherChangedImmediate", "weatherTransitionStarted",
         "weatherTransitionFinished", "weatherCycled" }) do ev[n] = n end
     _G.tes3 = {
         objectType = OT,

@@ -177,7 +177,9 @@ mock.frames(40)
 check(liveAt(100) == torch and liveAt(300) == tiki and liveAt(500) == sign, "the original references are lit again (resurrected)")
 local created = 0
 for _, r in ipairs(ext._refs) do if not r._gone and r.object.isOffByDefault and objects.isGeneratedId(r.object.id) then created = created + 1 end end
-check(created == 0, "the created off copies were deleted, not just disabled")
+local liveCreated = 0
+for _, r in ipairs(ext._refs) do if not r._gone and not r.disabled and r.object.isOffByDefault and objects.isGeneratedId(r.object.id) then liveCreated = liveCreated + 1 end end
+check(liveCreated == 0, "no live off copies remain (removed ones are disabled tombstones kept for reuse)")
 mock.engineSounds(5)
 check(loopsAt(100) == 1 and loopsAt(300) == 1 and loopsAt(500) == 1, "exactly one loop per lit torch")
 check(startsOf(torch) == 2 and startsOf(tiki) == 2, "each original started its loop once before the rain and once after")

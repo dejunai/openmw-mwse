@@ -81,7 +81,7 @@ local snap = mock.save()
 mock.load(snap)
 mock.frames(3)
 local off2 = liveAt(100)
-check(off2 and not off2.object.isOffByDefault and objects.isGeneratedId(off2.object.id), "after load: generated copy still without the flag")
+check(off2 and off2.object.isOffByDefault and objects.isGeneratedId(off2.object.id), "after load: the Off Default bit was restored on the saved generated copy")
 check(rt.isOffCopyId(off2.object.id), "after load: saved offCopies still names it")
 for r in pairs(W.loopStarts) do W.loopStarts[r] = nil end
 mock.engineSounds(6)

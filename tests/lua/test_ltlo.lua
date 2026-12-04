@@ -82,8 +82,11 @@ local noItemData = true
 for _, r in ipairs(ext._refs) do if r.sourceMod and rawget(r, "itemData") ~= nil then noItemData = false end end
 check(noItemData, "no itemData created on content-file light refs")
 check(isLit(street) and isLit(paper), "streetlight + paper lantern re-enabled")
-check(#offCopies() == 0, "off copies deleted")
-check(#mock.refsIn(ext, true) == initialRefCount, "cell reference count unchanged (" .. #mock.refsIn(ext, true) .. "/" .. initialRefCount .. ")")
+check(#offCopies() == 0, "no live off copies")
+check(#mock.refsIn(ext, false) == initialRefCount, "live reference count unchanged (" .. #mock.refsIn(ext, false) .. "/" .. initialRefCount .. ")")
+local keptOff = 0
+for _, r in ipairs(ext._refs) do if not r._gone and r.disabled and require("omwcompat").objects.isGeneratedId(r.object.id) then keptOff = keptOff + 1 end end
+check(keptOff == 3, "the 3 removed off copies are kept disabled as tombstones for reuse, not deleted (" .. keptOff .. ")")
 local gen = 0
 for _, o in ipairs(W.objectList) do if o.id:find("^Generated:") then gen = gen + 1 end end
 check(gen == 3, "only 3 generated records (one per base light), got " .. gen)
@@ -147,7 +150,7 @@ check(gen == 3, "after load: LTLO saveData restored via onLoad (still 3 generate
 mock.setHour(21)
 mock.frames(240)
 check(isLit(lantern) and isLit(street) and #offCopies() == 0, "after load: night restores the original refs")
-check(#mock.refsIn(ext, true) == initialRefCount, "after load: reference count unchanged")
+check(#mock.refsIn(ext, false) == initialRefCount, "after load: live reference count unchanged")
 mock.setHour(12)
 mock.frames(240)
 gen = 0
@@ -165,7 +168,7 @@ local inv = tes3.getObject("player").inventory
 local got = inv[#inv]
 check(#inv == invBefore + 1 and got.object.id == "light_de_lantern_01", "player received the ORIGINAL light record (" .. tostring(got and got.object.id) .. ")")
 check(#W.crimes == 1 and W.crimes[1] == "light_de_lantern_01", "ownership honoured: theft registered by vanilla pickup")
-check(lantern._gone and copy._gone, "original picked up (removed) and copy deleted")
+check(lantern._gone and (copy._gone or copy.disabled), "original picked up (removed) and copy removed (disabled tombstone or deleted)")
 mock.frames(240)
 check(copyAt(100) == nil, "no copy re-created at the picked-up spot")
 

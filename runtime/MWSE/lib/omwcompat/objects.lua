@@ -722,9 +722,12 @@ function methods:remove(count)
     silence(ref)
     rawset(self, "_removedRecordId", lowerId(ref.object))
     if not contentId(ref) and hasLuaData(ref) and ref.data.omwcompat_created then
+        -- disabled and tombstoned, not deleted: MWSE's cell:iterateReferences skips deleted
+        -- references, so a deleted created ref could never be reused. Kept as a tombstone, the
+        -- next teleport of the same record to this spot resurrects it (no new reference).
         ref:disable()
-        ref:delete()
-        rt.log("remove: deleted created ref %s", rawget(self, "_id"))
+        setTomb(ref, true)
+        rt.log("remove: tombstoned created ref %s", rawget(self, "_id"))
     else
         ref:disable()
         setTomb(ref, true)
@@ -753,6 +756,19 @@ local function silenceOffCopy(ref)
     if not obj or not isGeneratedLight(obj) then return end
     if obj.isOffByDefault or (rt.isOffCopyId and rt.isOffCopyId(obj.id)) then silence(ref) end
 end
+-- a live (enabled, not deleted, not tombstoned) reference of recordId at (nearly) pos
+function M.findLive(cell, recordId, pos)
+    if not cell or not pos then return nil end
+    recordId = normId(recordId)
+    for ref in cell:iterateReferences(nil) do
+        if not ref.deleted and not ref.disabled and not isTomb(ref) and lowerId(ref.object) == recordId then
+            local p = ref.position
+            local dx, dy, dz = p.x - pos.x, p.y - pos.y, p.z - pos.z
+            if dx * dx + dy * dy + dz * dz <= EPS * EPS then return ref end
+        end
+    end
+    return nil
+end
 -- R2 helper: tombstoned ref of the same object at (nearly) the same position
 function M.findTomb(cell, recordId, pos)
     if not cell then return nil end
@@ -775,8 +791,15 @@ function methods:teleport(cellOrName, pos, opts)
         if rawget(self, "_gone") then error("object was removed", 2) end
         local recordId = rawget(self, "_recordId")
         local tcell = cell or (tes3.getCell and tes3.getCell({ position = pos }))
-        local tomb = M.findTomb(tcell, recordId, pos)
-        if tomb then
+        local live = M.findLive(tcell, recordId, pos)
+        local tomb = not live and M.findTomb(tcell, recordId, pos) or nil
+        if live then
+            -- idempotent swap: a live reference of this record is already at this spot (for
+            -- example an off copy placed by an earlier swap), so use it instead of stacking
+            -- another reference that would start its own loop.
+            bind(self, live)
+            rt.log("teleport: reused live %s (%s)", rawget(self, "_id"), recordId)
+        elseif tomb then
             setTomb(tomb, false)
             tomb:enable()
             bind(self, tomb)

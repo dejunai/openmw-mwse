@@ -745,6 +745,28 @@ function RT.getGlobalScript(recordId, player)
     })
 end
 
+-- Off copies (LTLO / NFiBW). The bundled-session save sss_q_1796317612.ess stores LTLO's generated
+-- copies of non-carriable lights (torches, tiki torches: time -1, no FNAM) WITHOUT the "off by
+-- default" bit (LHDT flags 0x51 / 0x11), while its copies of carriable lanterns have it (0x33).
+-- LTLO asks for the flag for every off copy (LTLO_g.lua:310), so the bit was lost between
+-- createRecord and the save. Set it explicitly, read it back, and mark the record modified so the
+-- save writes it; the sound gate also knows the id from state.offCopies.
+local function enforceOffFlag(obj, id, where)
+    if not obj then return false end
+    if obj.isOffByDefault ~= true then
+        local ok, err = pcall(function() obj.isOffByDefault = true end)
+        if not ok then
+            RT.warnOnce("off copy flag set", "%s %s: cannot set off by default: %s", where, tostring(id), tostring(err))
+        end
+    end
+    pcall(function() obj.modified = true end)
+    if obj.isOffByDefault ~= true then
+        RT.warnOnce("off copy flag", "%s %s: the record is not off by default although it is an off copy; the sound gate treats it as one anyway", where, tostring(id))
+        return false
+    end
+    return true
+end
+
 function RT.createRecord(m, draft)
     if type(draft) ~= "table" or not draft._draftType then error("createRecord: argument must come from createRecordDraft", 2) end
     local T = draft._draftType
@@ -766,9 +788,7 @@ function RT.createRecord(m, draft)
     -- the flag, so those copies kept restarting Fire 40 (mwsoundguard).
     if draft.isOffByDefault == true and T == objects.types.Light then
         state.offCopies[objects.normId(id)] = true
-        if copy.isOffByDefault ~= true then
-            RT.warnOnce("off copy flag", "createRecord %s: the copy is not off by default although the draft asked for it; the sound gate treats it as an off copy anyway", id)
-        end
+        enforceOffFlag(copy, id, "createRecord")
     end
     if draft.model then
         local mesh, how = RT.resolveMesh(m, draft.model)
@@ -1113,6 +1133,23 @@ function recoverOffCopies(pdata)
 end
 RT.recoverOffCopies = recoverOffCopies
 
+-- Old saves (0.5.0) can hold generated off copies whose record lost the "off by default" bit.
+-- Once the ids are known (saved offCopies, or recovered from a converted mod's saved
+-- reverseRecordLookup), put the bit back on the record itself.
+local function repairOffCopyFlags()
+    local fixed = 0
+    for _, set in ipairs({ state.offCopies, state.recoveredOffCopies or {} }) do
+        for id in pairs(set) do
+            local obj = tes3.getObject(id)
+            if obj and obj.objectType == tes3.objectType.light and obj.isOffByDefault ~= true then
+                if enforceOffFlag(obj, id, "load") then fixed = fixed + 1 end
+            end
+        end
+    end
+    if fixed > 0 then
+        writeLib(string.format("[omwcompat] restored 'off by default' on %d generated off-copy light record(s) from this save", fixed))
+    end
+end
 function RT.onLoaded(e)
     state.ready = false
     timers, eventQueue, localEventQueue = {}, {}, {}
@@ -1146,6 +1183,7 @@ function RT.onLoaded(e)
             loadMod(m, raw)
         end
     end
+    repairOffCopyFlags()
     state.ready = true
     if e and e.newGame then callAll("onNewGame") end
     local p = playerObject()
@@ -1447,7 +1485,7 @@ end
 -- soundPath }, core.sound.playSoundFile3d, tes3.say, sound generators), so one-off plays
 -- that a mod or the engine starts on a removed / disabled light are kept quiet too (0.5.0).
 -- Voice-over (isVoiceover) is never blocked.
-RT.soundGate = { enabled = true, removed = 0, disabled = 0, offCopy = 0, oneOff = 0 }
+RT.soundGate = { enabled = true, removed = 0, disabled = 0, offCopy = 0, oneOff = 0, rateLimited = 0 }
 -- true for a generated light that a converted mod created as its "off" version.
 function RT.isOffCopyId(id)
     if type(id) ~= "string" then return false end
@@ -1456,33 +1494,102 @@ function RT.isOffCopyId(id)
     return state.recoveredOffCopies ~= nil and state.recoveredOffCopies[n] == true
 end
 local LIGHT_OT
-local function soundBlockReason(ref, snd, temp)
+local function normSoundPath(p)
+    p = tostring(p):lower():gsub("/", "\\")
+    p = p:gsub("^sound\\", "")
+    return p
+end
+local function soundBlockReason(ref, snd, temp, path)
     if objects.isTomb(ref) then return "removed" end
     local obj = ref.object
     LIGHT_OT = LIGHT_OT or tes3.objectType.light
     if not obj or obj.objectType ~= LIGHT_OT then return nil end
     if objects.isScriptDisabled and objects.isScriptDisabled(ref) then return "disabled" end
-    if temp then return nil end
     -- off copy = the record's flag says so, or a converted script asked for an off copy when it
     -- created the record (state.offCopies), or a converted mod's saved data lists it as one of
     -- its off versions (recovered on load for saves written before offCopies existed).
+    -- addTempSound is checked too (it used to be skipped): it carries the sound object when the
+    -- engine has one, and otherwise the file path, which is compared with the record's sound file.
     if not obj.isOffByDefault and not RT.isOffCopyId(obj.id) then return nil end
-    local own = obj.sound
-    if not own or not snd then return nil end
-    if snd ~= own and tostring(snd.id):lower() ~= tostring(own.id):lower() then return nil end
     if not objects.isGeneratedId(obj.id) then return nil end
+    local own = obj.sound
+    if not own then return nil end
+    if snd then
+        if snd ~= own and tostring(snd.id):lower() ~= tostring(own.id):lower() then return nil end
+    elseif temp and path and path ~= "" then
+        local f = own.filename
+        if not f or normSoundPath(path) ~= normSoundPath(f) then return nil end
+    else
+        return nil
+    end
     return "offCopy"
 end
 RT.soundBlockReason = soundBlockReason
 local GATE_WHY = { removed = "an object a script removed", disabled = "a light a script disabled",
     offCopy = "a light that is off by default" }
+-- Per-reference rate limit on own-loop restarts of generated lights.
+-- Morrowind restarts a light loop it reports as "not playing" (mwsoundguard: "engine says playing:
+-- no"), which is the runaway pattern. The first LOOP_RATE.max starts of the same own loop on the
+-- same reference within LOOP_RATE.window seconds pass; further restarts inside that window are
+-- blocked. Counted per reference, so one runaway light does not silence other lights. One log line
+-- per session in omwcompat.log (writeLib), later cases only counted in RT.soundGate.rateLimited.
+local LOOP_RATE = { max = 3, window = 2.0 }
+RT.loopRateLimit = LOOP_RATE
+local loopStarts = setmetatable({}, { __mode = "k" })
+local function ownLoopRestart(ref, snd, path)
+    local obj = ref.object
+    -- only lights whose record omwcompat generated: vanilla and other mods' lights (including
+    -- vanilla off-by-default lights, which keep playing in Morrowind) are never rate limited
+    if not obj or not objects.isGeneratedId(obj.id) then return false end
+    LIGHT_OT = LIGHT_OT or tes3.objectType.light
+    if obj.objectType ~= LIGHT_OT then return false end
+    local own = obj.sound
+    if not own then return false end
+    if snd then
+        return snd == own or tostring(snd.id):lower() == tostring(own.id):lower()
+    end
+    if path and path ~= "" and own.filename then
+        return normSoundPath(path) == normSoundPath(own.filename)
+    end
+    return false
+end
+local function rateLimited(e, temp)
+    if e.flags ~= 1 then return false end            -- loops only
+    local ref = e.reference
+    if not ownLoopRestart(ref, e.sound, e.path) then return false end
+    local now = os.clock()
+    local r = loopStarts[ref]
+    if not r or now - r.t0 > LOOP_RATE.window then
+        loopStarts[ref] = { t0 = now, n = 1 }
+        return false
+    end
+    r.n = r.n + 1
+    return r.n > LOOP_RATE.max
+end
+RT.resetLoopRateLimit = function() loopStarts = setmetatable({}, { __mode = "k" }) end
+
 local function gate(e, temp)
     local g = RT.soundGate
     if not g.enabled or e.block or e.isVoiceover then return end
     local ref = e.reference
     if not ref then return end
-    local ok, why = pcall(soundBlockReason, ref, e.sound, temp)
-    if not ok or not why then return end
+    local ok, why = pcall(soundBlockReason, ref, e.sound, temp, e.path)
+    if not ok then why = nil end
+    if not why then
+        local ok2, limited = pcall(rateLimited, e, temp)
+        if ok2 and limited then
+            e.block = true
+            g.rateLimited = (g.rateLimited or 0) + 1
+            if g.rateLimited == 1 then
+                local sid = e.sound and e.sound.id or (e.path ~= nil and e.path ~= "" and e.path) or "?"
+                local oid = ref.object and ref.object.id or "?"
+                writeLib(string.format("[omwcompat] sound rate limit: blocked repeated restarts of %s on %s (more than %d starts in %.1f s on one reference); further cases are counted, not logged",
+                    tostring(sid), tostring(oid), LOOP_RATE.max, LOOP_RATE.window))
+            end
+            return false
+        end
+        return
+    end
     e.block = true
     g[why] = g[why] + 1
     if temp or e.flags == 0 then g.oneOff = g.oneOff + 1 end
