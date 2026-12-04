@@ -46,6 +46,7 @@ local state = {
     activation = nil,      -- current activation context (R3)
     passthrough = {},      -- refs whose next activation goes straight to vanilla
     generated = {},        -- generated record id -> requested model (R4 + parity)
+    offCopies = {},        -- generated light id -> true when the draft asked for isOffByDefault (saved)
     idCounter = 0,
     meshmap = {},          -- normalized long model path -> short alias (R4)
     tombs = {},            -- content ref id -> true while removed by a script (R1)
@@ -759,6 +760,16 @@ function RT.createRecord(m, draft)
             if not ok then RT.warnOnce("set " .. k, "createRecord: cannot set %s: %s", k, tostring(err)) end
         end
     end
+    -- Off copies (LTLO / NFiBW): remember that the draft asked for "off by default", and check
+    -- that the flag really landed on the copy. Saves from 0.5.0 hold generated torches without
+    -- the flag (sss_q_1796317612.ess: Generated:0x5/0x8/0xb/0xc), and the sound gate only knew
+    -- the flag, so those copies kept restarting Fire 40 (mwsoundguard).
+    if draft.isOffByDefault == true and T == objects.types.Light then
+        state.offCopies[objects.normId(id)] = true
+        if copy.isOffByDefault ~= true then
+            RT.warnOnce("off copy flag", "createRecord %s: the copy is not off by default although the draft asked for it; the sound gate treats it as an off copy anyway", id)
+        end
+    end
     if draft.model then
         local mesh, how = RT.resolveMesh(m, draft.model)
         if mesh then
@@ -1037,7 +1048,7 @@ function RT.onSave()
         end
     end
     pdata[RT_KEY] = serial.encode({ v = 1, generated = state.generated, idCounter = state.idCounter, tombs = state.tombs,
-        attached = state.attached }, objectIdFor)
+        attached = state.attached, offCopies = state.offCopies }, objectIdFor)
 end
 
 -- Start one mod's global scripts from its save payload string (nil: a new start, onInit).
@@ -1074,6 +1085,34 @@ local function loadMod(m, raw)
     end
 end
 
+-- Saves written before offCopies existed still carry each converted mod's own saved data
+-- (player.data["omwcompat_<mod>"]), and LTLO / NFiBW keep reverseRecordLookup there:
+-- generated off record id -> original record id. Collect those generated ids so the sound
+-- gate knows them even when the copy's record lost its "off by default" flag.
+function recoverOffCopies(pdata)
+    local out = {}
+    for key, raw in pairs(pdata or {}) do
+        if type(key) == "string" and key:sub(1, 10) == "omwcompat_" and key ~= RT_KEY and type(raw) == "string"
+            and raw:find("reverseRecordLookup", 1, true) then
+            local ok, data = pcall(serial.decode, raw)
+            if ok and type(data) == "table" then
+                local scripts = type(data.scripts) == "table" and data.scripts or data
+                for _, sd in pairs(scripts) do
+                    local d = type(sd) == "table" and (type(sd.data) == "table" and sd.data or sd) or nil
+                    local rev = d and d.reverseRecordLookup
+                    if type(rev) == "table" then
+                        for gen in pairs(rev) do
+                            if objects.isGeneratedId(gen) then out[objects.normId(gen)] = true end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+RT.recoverOffCopies = recoverOffCopies
+
 function RT.onLoaded(e)
     state.ready = false
     timers, eventQueue, localEventQueue = {}, {}, {}
@@ -1094,6 +1133,8 @@ function RT.onLoaded(e)
     state.idCounter = rtp and rtp.idCounter or 0
     state.tombs = rtp and rtp.tombs or {}
     state.attached = rtp and rtp.attached or {}
+    state.offCopies = rtp and rtp.offCopies or {}
+    state.recoveredOffCopies = recoverOffCopies(pdata)
     state.playerInst = nil
     for _, m in ipairs(mods) do
         local raw = pdata["omwcompat_" .. m.name]
@@ -1407,6 +1448,13 @@ end
 -- that a mod or the engine starts on a removed / disabled light are kept quiet too (0.5.0).
 -- Voice-over (isVoiceover) is never blocked.
 RT.soundGate = { enabled = true, removed = 0, disabled = 0, offCopy = 0, oneOff = 0 }
+-- true for a generated light that a converted mod created as its "off" version.
+function RT.isOffCopyId(id)
+    if type(id) ~= "string" then return false end
+    local n = objects.normId(id)
+    if state.offCopies[n] then return true end
+    return state.recoveredOffCopies ~= nil and state.recoveredOffCopies[n] == true
+end
 local LIGHT_OT
 local function soundBlockReason(ref, snd, temp)
     if objects.isTomb(ref) then return "removed" end
@@ -1414,7 +1462,11 @@ local function soundBlockReason(ref, snd, temp)
     LIGHT_OT = LIGHT_OT or tes3.objectType.light
     if not obj or obj.objectType ~= LIGHT_OT then return nil end
     if objects.isScriptDisabled and objects.isScriptDisabled(ref) then return "disabled" end
-    if temp or not obj.isOffByDefault then return nil end
+    if temp then return nil end
+    -- off copy = the record's flag says so, or a converted script asked for an off copy when it
+    -- created the record (state.offCopies), or a converted mod's saved data lists it as one of
+    -- its off versions (recovered on load for saves written before offCopies existed).
+    if not obj.isOffByDefault and not RT.isOffCopyId(obj.id) then return nil end
     local own = obj.sound
     if not own or not snd then return nil end
     if snd ~= own and tostring(snd.id):lower() ~= tostring(own.id):lower() then return nil end

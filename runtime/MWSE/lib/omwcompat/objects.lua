@@ -742,6 +742,17 @@ local function toTes3Cell(c)
     return c
 end
 
+local function isGeneratedLight(obj)
+    return obj.objectType == tes3.objectType.light and M.isGeneratedId(obj.id)
+end
+-- A freshly placed off copy (LTLO / NFiBW) must not carry a loop over from anywhere: stop
+-- whatever could be playing on it. The sound gate then blocks the engine's restart attempts.
+local function silenceOffCopy(ref)
+    if not ref then return end
+    local obj = ref.object
+    if not obj or not isGeneratedLight(obj) then return end
+    if obj.isOffByDefault or (rt.isOffCopyId and rt.isOffCopyId(obj.id)) then silence(ref) end
+end
 -- R2 helper: tombstoned ref of the same object at (nearly) the same position
 function M.findTomb(cell, recordId, pos)
     if not cell then return nil end
@@ -784,6 +795,7 @@ function methods:teleport(cellOrName, pos, opts)
             bind(self, ref, true)
             rt.log("teleport: created %s (%s)", rawget(self, "_id"), recordId)
         end
+        silenceOffCopy(refOf(self))
         rt.objectBecameActive(self)
         return
     end
