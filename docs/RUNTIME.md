@@ -1,7 +1,7 @@
 # omwcompat runtime
 
 omwcompat is an MWSE Lua library at `Data Files/MWSE/lib/omwcompat.lua` plus `omwcompat/`.
-It runs OpenMW GLOBAL, object-attached, CUSTOM and PLAYER scripts unmodified. Version 0.5.0.
+It runs OpenMW GLOBAL, object-attached, CUSTOM and PLAYER scripts unmodified. Version 0.5.1.
 
 ## Layout
 
@@ -272,6 +272,31 @@ a converted script disabled (`GameObject.enabled = false`, remembered for the se
 `objects.isScriptDisabled`) blocks every sound while it stays disabled, as in OpenMW. A light
 disabled by anything else is left alone. The off-copy rule stays `addSound`-only. Voice-over
 (`isVoiceover`) is never blocked.
+
+**0.5.1 sound fixes.** Generated torch copies saved by 0.5.0 were found without the Off Default
+bit (LHDT 0x0020), so the flag-only off-copy rule did not silence them. Four changes:
+
+- *Flag enforced at the source.* When a light draft asks for `isOffByDefault`, omwcompat sets
+  the copy's `isOffByDefault` after it is created, reads it back and marks the record modified
+  (`enforceOffFlag`, from `createRecord`). One warning goes to the library log if it did not
+  stick. The copy's id is kept in the saved `state.offCopies`.
+- *Load-time repair.* Saves written by 0.5.0 still hold generated lights without the flag. On
+  load, `repairOffCopyFlags` (from `RT.onLoaded`) checks every id in `state.offCopies`, plus
+  `state.recoveredOffCopies` rebuilt from the converted mods' saved `reverseRecordLookup`
+  (`player.data["omwcompat_<mod>"]`, LTLO / NFiBW), and restores the flag where it is missing.
+  One library-log line reports the repair.
+- *`addTempSound` covered.* The off-copy rule no longer skips the `addTempSound` event; a temp
+  sound is matched by its sound object or by its path against the light's own sound file.
+- *Per-reference rate limit.* For generated lights only, more than 3 own-loop starts (event
+  `flags == 1`) on the same reference within 2.0 s are blocked. One throttled line goes to the
+  library log (`[omwcompat] sound rate limit: blocked repeated restarts of ...`), and blocks are
+  counted in `omwcompat.soundGate.rateLimited`. MWSE.log is not touched.
+
+**Idempotent swaps (0.5.1).** LTLO and NFiBW swap a light by `remove()` + `createObject` +
+`teleport`. `remove()` on a runtime-created reference now disables it and tombstones it instead of
+deleting it (deleted created references cannot be iterated and so cannot be reused). A teleport
+out of limbo reuses a live reference of the same record at that spot, else a tombstone, else it
+creates a new reference (`findLive`), so repeated swaps do not stack copies.
 
 ## MENU scripts (0.4.1)
 

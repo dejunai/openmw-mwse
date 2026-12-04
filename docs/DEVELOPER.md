@@ -257,6 +257,22 @@ bin/omw2mwse scan path/to/mod --no-openmw             # scan without the catalog
   `event.unregister/isRegistered`, `createKeyBinder`, `createTableVariable`, `tes3.getPlayerCell`
   and the `saved` event.
 
+## omwcompat 0.5.1: sound fixes (Off Default flag, addTempSound, idempotent swaps, rate limit)
+
+- **Off copies.** A generated light drafted with `isOffByDefault` gets the flag enforced and read
+  back (`enforceOffFlag`); ids are saved in `state.offCopies`. On load `repairOffCopyFlags`
+  restores the flag on generated lights from 0.5.0 saves, using `state.offCopies` and the
+  converted mods' saved `reverseRecordLookup` (`recoverOffCopies`).
+- **Gate.** The off-copy rule also covers `addTempSound` (by sound object or path). Generated
+  lights only: a per-reference rate limit blocks more than 3 own-loop starts within 2.0 s, with
+  one throttled library-log line.
+- **Swaps.** `remove()` tombstones runtime-created references instead of deleting them; the limbo
+  teleport reuses a live or tombstoned same-record reference at the spot (`objects.findLive`).
+- **Tests.** `tests/lua/test_soundfix.lua` (new), `tests/lua/test_offcopy.lua`;
+  `test_ltlo.lua` / `test_v041.lua` now expect disabled tombstones.
+- **Old saves.** Saves from 0.5.0 still hold the earlier generated lights; the load-time repair
+  restores the Off Default flag on them.
+
 ## Further reading
 
 - [RUNTIME.md](RUNTIME.md): how the emulation works, local scripts, object-lifecycle rules.
