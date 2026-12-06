@@ -799,6 +799,7 @@ function methods:teleport(cellOrName, pos, opts)
             -- another reference that would start its own loop.
             bind(self, live)
             rt.log("teleport: reused live %s (%s)", rawget(self, "_id"), recordId)
+            if rt.counters then rt.counters.swapReused = rt.counters.swapReused + 1 end
         elseif tomb then
             setTomb(tomb, false)
             tomb:enable()

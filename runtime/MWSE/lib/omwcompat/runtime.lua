@@ -1057,6 +1057,7 @@ end
 
 function RT.onSave()
     if not state.ready or not tes3.player then return end
+    if RT.logTotals then pcall(RT.logTotals) end
     local pdata = tes3.player.data
     for _, m in ipairs(mods) do
         if m.disabled then
@@ -1137,20 +1138,39 @@ RT.recoverOffCopies = recoverOffCopies
 -- Once the ids are known (saved offCopies, or recovered from a converted mod's saved
 -- reverseRecordLookup), put the bit back on the record itself.
 local function repairOffCopyFlags()
-    local fixed = 0
+    local fixed, ids = 0, {}
     for _, set in ipairs({ state.offCopies, state.recoveredOffCopies or {} }) do
         for id in pairs(set) do
             local obj = tes3.getObject(id)
             if obj and obj.objectType == tes3.objectType.light and obj.isOffByDefault ~= true then
-                if enforceOffFlag(obj, id, "load") then fixed = fixed + 1 end
+                if enforceOffFlag(obj, id, "load") then fixed = fixed + 1; ids[#ids + 1] = tostring(id) end
             end
         end
     end
     if fixed > 0 then
-        writeLib(string.format("[omwcompat] restored 'off by default' on %d generated off-copy light record(s) from this save", fixed))
+        table.sort(ids)
+        -- Seen on every load of every save, including saves written while this code ran: the bit does not
+        -- survive a save/load round trip for these records, so this repair is what keeps them quiet.
+        writeLib(string.format("[omwcompat] restored 'off by default' on %d generated off-copy light record(s) from this save (%s)",
+            fixed, table.concat(ids, ", ", 1, math.min(#ids, 12))))
     end
 end
+-- MWSE stops an event at the first handler that returns a non-nil value (core/lib/event.lua, trigger),
+-- and RT.onLoaded sits at priority -100, near the end of the chain. noteLoaded (priority 1e6) records
+-- that a game loaded; RT.onLoaded clears it. If it is still set on the next frame, another mod claimed
+-- the event first and omwcompat never initialized, so do it now.
+local loadWatch
+local function noteLoaded(e) loadWatch = { newGame = e and e.newGame, filename = e and e.filename } end
+RT.noteLoaded = noteLoaded
+function RT.lateLoadCheck()
+    if not loadWatch or not tes3.player then return end
+    local w = loadWatch
+    loadWatch = nil
+    writeLib("[omwcompat] WARNING: the 'loaded' event did not reach omwcompat (another mod claimed it first); initializing on the first frame instead")
+    RT.onLoaded({ newGame = w.newGame, filename = w.filename })
+end
 function RT.onLoaded(e)
+    loadWatch = nil
     state.ready = false
     timers, eventQueue, localEventQueue = {}, {}, {}
     state.localActive = {}
@@ -1486,6 +1506,22 @@ end
 -- that a mod or the engine starts on a removed / disabled light are kept quiet too (0.5.0).
 -- Voice-over (isVoiceover) is never blocked.
 RT.soundGate = { enabled = true, removed = 0, disabled = 0, offCopy = 0, oneOff = 0, rateLimited = 0 }
+-- Other things the library counts without a log line of their own (RT.log is debug-only).
+RT.counters = { swapReused = 0 }
+local lastTotals
+-- One "totals" line per save, only when something changed since the previous line, so a long session
+-- shows how often the gate, the rate limit and the swap reuse really fired (the per-case lines above
+-- log only the first case of each kind).
+function RT.logTotals()
+    local g, c = RT.soundGate, RT.counters
+    local line = string.format("[omwcompat] totals so far: sound gate removed=%d disabled=%d offCopy=%d oneOff=%d, rate limited=%d, swaps reused a live copy=%d",
+        g.removed or 0, g.disabled or 0, g.offCopy or 0, g.oneOff or 0, g.rateLimited or 0, c.swapReused or 0)
+    if line ~= lastTotals then
+        lastTotals = line
+        local total = (g.removed or 0) + (g.disabled or 0) + (g.offCopy or 0) + (g.oneOff or 0) + (g.rateLimited or 0) + (c.swapReused or 0)
+        if total > 0 then writeLib(line) end
+    end
+end
 -- true for a generated light that a converted mod created as its "off" version.
 function RT.isOffCopyId(id)
     if type(id) ~= "string" then return false end
@@ -1694,6 +1730,7 @@ local function maybeLogTiming()
 end
 local frameWork
 function RT.onEnterFrame(e)
+    if loadWatch then RT.lateLoadCheck() end
     if not state.ready or not tes3.player then return end
     if timing.enabled then
         local t0 = clock()
@@ -1924,6 +1961,7 @@ local function wire()
     wired = true
     RT.loadTimingConfig()
     event.register(tes3.event.initialized, function() objects.initTypes(); actors.extendTypes(objects.types) end, { priority = 1000 })
+    event.register(tes3.event.loaded, RT.noteLoaded, { priority = 1000000 })
     event.register(tes3.event.loaded, RT.onLoaded, { priority = -100 })
     event.register(tes3.event.save, RT.onSave, { priority = 100 })
     event.register(tes3.event.enterFrame, RT.onEnterFrame)
