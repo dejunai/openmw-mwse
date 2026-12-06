@@ -75,6 +75,10 @@ check(T ~= nil, "the first frame initializes omwcompat late (interface TRv avail
 check(logs("the 'loaded' event did not reach omwcompat") == 1, "a WARNING line says so, once")
 mock.frames(3)
 check(logs("the 'loaded' event did not reach omwcompat") == 1, "later frames do not repeat it")
+local inMwse, inLib = 0, 0
+for _, l in ipairs(W.logs) do if l:find("did not reach omwcompat", 1, true) then inMwse = inMwse + 1 end end
+for _, l in ipairs(mock.libLogs()) do if l:find("did not reach omwcompat", 1, true) then inLib = inLib + 1 end end
+check(inLib == 1 and inMwse == 0, "the WARNING goes to omwcompat.log, not MWSE.log (lib " .. inLib .. ", MWSE " .. inMwse .. ")")
 
 section("2. a normal load does not trigger the late path")
 local before = logs("the 'loaded' event did not reach omwcompat")

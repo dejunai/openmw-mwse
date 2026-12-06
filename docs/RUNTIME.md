@@ -1,7 +1,7 @@
 # omwcompat runtime
 
 omwcompat is an MWSE Lua library at `Data Files/MWSE/lib/omwcompat.lua` plus `omwcompat/`.
-It runs OpenMW GLOBAL, object-attached, CUSTOM and PLAYER scripts unmodified. Version 0.5.1.
+It runs OpenMW GLOBAL, object-attached, CUSTOM and PLAYER scripts unmodified. Version 0.5.2.
 
 ## Layout
 
@@ -297,6 +297,20 @@ bit (LHDT 0x0020), so the flag-only off-copy rule did not silence them. Four cha
 deleting it (deleted created references cannot be iterated and so cannot be reused). A teleport
 out of limbo reuses a live reference of the same record at that spot, else a tombstone, else it
 creates a new reference (`findLive`), so repeated swaps do not stack copies.
+
+**0.5.2 additions.** Three small changes, all logged to omwcompat.log only (MWSE.log is not touched):
+
+- *Late init.* If another mod's handler claims the `loaded` event before omwcompat's handler
+  (priority -100) runs, omwcompat initializes on the first frame instead and writes
+  `[omwcompat] WARNING: the 'loaded' event did not reach omwcompat (another mod claimed it first);
+  initializing on the first frame instead`. It appears at most once per load.
+- *Totals line.* On each save, if the sound gate counts (`removed`, `disabled`, `offCopy`,
+  `oneOff`), the rate-limit count or the swap-reuse count changed, one line is written:
+  `[omwcompat] totals so far: sound gate removed=N disabled=N offCopy=N oneOff=N, rate limited=N,
+  swaps reused a live copy=N`. The per-case lines still log only the first case of each kind.
+- *Restore line.* `restored 'off by default' on N generated off-copy light record(s) from this
+  save (Generated:0x5, ...)` now names the records. It appears on every load of a save that holds
+  such copies, because the bit does not persist in the save for those records.
 
 ## MENU scripts (0.4.1)
 

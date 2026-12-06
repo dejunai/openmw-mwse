@@ -273,6 +273,20 @@ bin/omw2mwse scan path/to/mod --no-openmw             # scan without the catalog
 - **Old saves.** Saves from 0.5.0 still hold the earlier generated lights; the load-time repair
   restores the Off Default flag on them.
 
+## omwcompat 0.5.2: late init, totals line, restore ids
+
+- **Late init.** MWSE stops an event at the first handler that returns a non-nil value, and
+  `RT.onLoaded` sits at priority -100. `RT.noteLoaded` (priority 1000000) records that a game
+  loaded; `RT.onLoaded` clears it; `RT.lateLoadCheck` (first `enterFrame`) runs `RT.onLoaded` itself
+  if it is still set and writes one WARNING to omwcompat.log.
+- **Totals.** `RT.logTotals` (from `RT.onSave`) writes `totals so far: ...` to omwcompat.log when
+  the sound gate, rate limit or swap-reuse counts changed since the previous line. `RT.counters`
+  holds the swap-reuse count (`objects.lua`, limbo teleport).
+- **Restore line.** `repairOffCopyFlags` lists the record ids it fixed. The Off Default bit does
+  not survive a save/load round trip for the generated torch copies (seen on every load of saves
+  written by 0.5.1), so the load-time repair is what keeps them quiet, not the flag set at creation.
+- **Tests.** `tests/lua/test_review1205.lua` (new).
+
 ## Further reading
 
 - [RUNTIME.md](RUNTIME.md): how the emulation works, local scripts, object-lifecycle rules.
