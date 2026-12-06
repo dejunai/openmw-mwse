@@ -154,3 +154,60 @@ def scpt(name: str) -> tuple[str, list[tuple[str, bytes]]]:
 
 def named(typ: str, name: str, extra: list[tuple[str, bytes]] | None = None) -> tuple[str, list[tuple[str, bytes]]]:
     return typ, [("NAME", name.encode("latin-1") + b"\x00")] + list(extra or [])
+
+
+def hedr_fields(data: bytes) -> dict | None:
+    """Author, description and HEDR size of a TES3 plugin, or None if it is not one."""
+    if not data.startswith(b"TES3") or len(data) < 16:
+        return None
+    rec_size = struct.unpack_from("<I", data, 4)[0]
+    body = data[16:16 + rec_size]
+    off = 0
+    while off + 8 <= len(body):
+        typ = body[off:off + 4]
+        size = struct.unpack_from("<I", body, off + 4)[0]
+        if typ == b"HEDR":
+            payload = body[off + 8:off + 8 + size]
+            # Standard HEDR is 300 bytes: float ver, uint32 unk, author[32], desc[256], uint32 records.
+            # build_plugin() historically prefixed an extra uint32 (304 bytes); accept both.
+            if len(payload) >= 296:
+                a_off = 8 if len(payload) == 300 or len(payload) >= 304 and payload[0:4] != b"\x00\x00\x00\x00" else 8
+                # 300-byte form and the 304-byte test form both store author at offset 8
+                # (test form: uint32, float, uint32 == 12? 304: 4+4+4+32+256+4. 300: 4+4+32+256+4).
+                if len(payload) == 304:
+                    a_off = 12
+                return {
+                    "author": _zstr(payload[a_off:a_off + 32]),
+                    "description": _zstr(payload[a_off + 32:a_off + 32 + 256]),
+                    "hedr_size": len(payload),
+                    "author_off": a_off,
+                    "sub_off": 16 + off,  # offset of HEDR type in the file
+                }
+            return None
+        off += 8 + size
+    return None
+
+
+def _field32(s: str, n: int) -> bytes:
+    b = (s or "").encode("latin-1", "replace") + b"\x00"
+    if len(b) > n:
+        b = b[:n - 1] + b"\x00"
+    return (b + b"\x00" * n)[:n]
+
+
+def patch_header(data: bytes, *, author: str | None = None, description: str | None = None) -> bytes:
+    """Copy of a TES3 plugin with HEDR author and/or description replaced in place.
+
+    Record counts, flags and every other record stay the same. The Off/ original is
+    never passed through this. Non-TES3 bytes are returned unchanged.
+    """
+    info = hedr_fields(data)
+    if not info or (author is None and description is None):
+        return data
+    out = bytearray(data)
+    base = info["sub_off"] + 8 + info["author_off"]  # first byte of the author field
+    if author is not None:
+        out[base:base + 32] = _field32(author, 32)
+    if description is not None:
+        out[base + 32:base + 32 + 256] = _field32(description, 256)
+    return bytes(out)

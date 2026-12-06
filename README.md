@@ -11,7 +11,7 @@ MWSE: a runtime library named **omwcompat** provides the `openmw.*` API so those
 scripts can run unmodified inside MWSE.
 
 It is a personal project by **dej (dejunai)**. Current versions: **omw2mwse 0.3.2**
-(the converter) and **omwcompat 0.5.3** (the runtime).
+(the converter) and **omwcompat 0.5.4** (the runtime).
 
 If you want the short path and are willing to accept the risk, see
 [QUICK_START_GUIDE.md](QUICK_START_GUIDE.md). Come back here when something
@@ -345,11 +345,11 @@ one MWSE.log line says so and further messages fall back to MWSE.log.
 
 **MWSE.log only gets these initialization lines:**
 
-- `[omwcompat 0.5.3] loaded`
-- `[omwcompat 0.5.3] library log: Data Files/MWSE/logs/omwcompat.log`
-- `[omwcompat 0.5.3] registered <Mod> (N script(s)).` once per registered mod
+- `[omwcompat 0.5.4] loaded`
+- `[omwcompat 0.5.4] library log: Data Files/MWSE/logs/omwcompat.log`
+- `[omwcompat 0.5.4] registered <Mod> (N script(s)).` once per registered mod
   (a short support notice may follow on the same line)
-- `[omwcompat 0.5.3] could not open Data Files/MWSE/logs/omwcompat.log (...);
+- `[omwcompat 0.5.4] could not open Data Files/MWSE/logs/omwcompat.log (...);
   further messages go to MWSE.log` if the library log could not be opened
 - `[<Mod>] omwcompat runtime is missing or failed to load: ...` from the
   generated `main.lua`, because the library never loaded
@@ -360,7 +360,7 @@ converted mods' `print()`, and a BUILT_FOR mismatch from a conversion built
 by omw2mwse 0.3.2 (that line is sent through `omwcompat.note`). A few of
 those lines are normal and are not a crash:
 
-- `[omwcompat 0.5.3] SomeMod was built for omwcompat 0.4.0 (loaded 0.5.3)` -
+- `[omwcompat 0.5.4] SomeMod was built for omwcompat 0.4.0 (loaded 0.5.4)` -
   the shared runtime in Data Files is newer (or older) than the one the
   converter bundled when that mod was built. Newer runtimes are meant to keep
   running older conversions. Nothing is logged when the versions match. A mod

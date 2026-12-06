@@ -319,6 +319,26 @@ same combat starts. A cell entry that swaps 80 lights read 4.6M reference proper
 - **Tests.** `tests/lua/test_v053.lua` (new); the mock's `iterateReferences` honours
   `iterateDisabled = false` like MWSE.
 
+## omwcompat 0.5.4: authors and a brief intent
+
+Converted mods were showing "unknown" as the author in the MCM, in `<Mod>-metadata.toml`
+(the MWSE package list) and, for the 5-mod bundle, in Vortex (the archive had no
+`fomod/info.xml`, so Vortex left Author and Description empty). Two of the five
+packages also have no author in their own files. The TES3 header of the installed
+`No Fires in Bad Weather.esp` was a leftover from another mod (`johnnyhostile` /
+`MWScript bridge for Go Home!`); the Off/ original is left unchanged.
+
+- **omw2mwse** reads author and a brief intent from the source package (fomod, original
+  metadata.toml, README, Lua header comments, TES3 header if its description belongs to
+  this mod), the sidecar `[mod]` table, or `--author` / `--description`. It never invents
+  a name. The MWSE metadata authors are the original authors plus `converted for MWSE by
+  dej (dejunai)`. The description leads with the intent. Installed root/Extras plugins get a
+  patched TES3 author and description; Off/ stays byte-identical. A packaged archive
+  (the 5-mod bundle) includes `fomod/info.xml` at its root for Vortex.
+- **MCM.** Each conversion tab leads with the intent when one is known. A missing author
+  is shown as `not named in the original package`, not `unknown`.
+- **Tests.** `tests/py/test_credits.py` (new).
+
 ## Further reading
 
 - [RUNTIME.md](RUNTIME.md): how the emulation works, local scripts, object-lifecycle rules.

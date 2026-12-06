@@ -11,7 +11,7 @@ build() turns one OpenMW mod source tree into MWSE files under a Data Files root
   <Name>.esp / <Name>.esm               root plugins that are required or undetermined
   Extras/<Mod>/...                      plugins that shipped in a package subfolder
   meshes/omwc/<slug>/<hash>.nif         short aliases for mesh paths longer than 31 chars (R4)
-  <Mod>-metadata.toml
+  <Mod>-metadata.toml                   MWSE package name, authors and intent
 The original package is always placed at Off/<Mod>/OpenMW/<the author's relative paths>
 (for example Off/LeaveTheLightsOff/OpenMW/scripts/LeaveTheLightsOff/LTLO_g.lua).
 A root plugin proven obsolete (Lua references it only in a dead API_REVISION
@@ -33,6 +33,8 @@ from . import __version__
 from . import constants as K
 from . import sidecar as SC
 from .plugins import classify_plugins, installed_plugin_rel, is_plugin_path
+from . import credits as CR
+from . import tes3 as TES3
 from .scan import (ModScan, find_lua_files, find_omwscripts, normalize_mesh, package_files, read_text, render_markdown,
                    scan_mod)
 
@@ -516,45 +518,14 @@ def hosted_name(rel: str) -> str:
     return rel + ".omw" if rel.rsplit("/", 1)[-1].lower() == "main.lua" else rel
 
 
-def detect_credits(dirs) -> dict:
-    """Original mod name/author/page from package metadata next to the source:
-    fomod/info.xml (Name, Author, Website) or a <Mod>-metadata.toml ([package]). Best effort."""
-    import xml.etree.ElementTree as ET
+def detect_credits(dirs, title_hint: str = "") -> dict:
+    """Original mod name/author/page and a brief intent from the package itself.
 
-    from . import tomlcompat
-    found: dict = {}
-    for d in dirs:
-        d = Path(d)
-        if not d.is_dir():
-            continue
-        for x in sorted(d.glob("*")):
-            if x.is_dir() and x.name.lower() == "fomod":
-                for f in x.iterdir():
-                    if f.name.lower() == "info.xml":
-                        try:
-                            root = ET.fromstring(f.read_bytes())
-                        except ET.ParseError:
-                            continue
-                        for tag, key in (("Name", "title"), ("Author", "author"), ("Website", "url")):
-                            el = root.find(tag)
-                            if el is not None and (el.text or "").strip():
-                                found.setdefault(key, el.text.strip())
-        for f in sorted(d.glob("*metadata.toml")):
-            try:
-                data = tomlcompat.loads(f.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if str(data.get("tools", {}).get("mwse", {}).get("lua-mod", "")).startswith("mwsuite."):
-                continue   # our own output, not the original's metadata
-            pkg = data.get("package", {})
-            if pkg.get("name"):
-                found.setdefault("title", str(pkg["name"]))
-            authors = [str(a) for a in pkg.get("authors", []) if "mwsuite" not in str(a).lower()]
-            if authors:
-                found.setdefault("author", re.sub(r"\s*\((original mod|author)\)$", "", authors[0]))
-            if pkg.get("homepage"):
-                found.setdefault("url", str(pkg["homepage"]))
-    return found
+    Sources (never invented): fomod/info.xml, an original *-metadata.toml, a
+    README, a Lua/omwscripts author comment, and a TES3 header whose description
+    belongs to this mod. See omw2mwse.credits.
+    """
+    return CR.detect_credits(dirs, title_hint=title_hint)
 
 
 def credits_of(name: str, sidecar: dict | None, title: str | None, overrides: dict | None,
@@ -568,11 +539,14 @@ def credits_of(name: str, sidecar: dict | None, title: str | None, overrides: di
     if title:
         c["title"] = title
     c.setdefault("title", name)
+    # Keep author / authors in sync for the loader, MCM, metadata and TES3 header
+    if c.get("authors") and not c.get("author"):
+        c["author"] = ", ".join(c["authors"]) if isinstance(c["authors"], (list, tuple)) else c["authors"]
     return c
 
 
 def notice_text(c: dict) -> str:
-    author = c.get("author") or "unknown"
+    author = CR.original_author_line(c)
     s = f"Unofficial mwsuite conversion of {c['title']} (original author: {author}). {SUPPORT_LINE}"
     if c.get("license"):
         s += f" Original license: {c['license']}."
@@ -583,9 +557,11 @@ def notice_text(c: dict) -> str:
 
 def render_readme(name: str, c: dict, mode: str, accepted: list, renamed: list | None = None,
                  plugins: list | None = None) -> str:
-    author = c.get("author") or "unknown"
-    lines = [f"# {c['title']} for MWSE (unofficial mwsuite conversion)", "",
-             notice_text(c), "",
+    author = CR.original_author_line(c)
+    lines = [f"# {c['title']} for MWSE (unofficial mwsuite conversion)", ""]
+    if c.get("description"):
+        lines += [c["description"].strip(), ""]
+    lines += [notice_text(c), "",
              "## Support", "",
              SUPPORT_LINE,
              f"Please do not send bug reports or support requests about this build to {author}: problems may come",
@@ -694,24 +670,35 @@ def _toml_str(s: str) -> str:
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+
+def _installed_plugin_bytes(data: bytes, credits: dict) -> bytes:
+    """Installed copy of a root/Extras plugin: same records, TES3 author and
+    description filled in. The Off/ original is not passed through this."""
+    return TES3.patch_header(
+        data,
+        author=CR.tes3_author_field(credits),
+        description=CR.tes3_description_field(credits),
+    )
+
+
 def render_metadata(name: str, src_name: str, credits: dict | None = None, renamed: list | None = None) -> str:
     c = credits or {"title": src_name}
     plugins = ""
     if renamed:
         plugins = ("\n# Plugins renamed from the OpenMW package (originals kept under Off/):\n"
                    + "".join(f"#   {o} -> {n}\n" for o, n in renamed))
-    author = c.get("author") or "original author unknown"
-    return (
-        "[package]\n"
-        f"name = {_toml_str(name)}\n"
-        f"description = {_toml_str(notice_text(c) + ' Built by omw2mwse ' + __version__ + '.')}\n"
-        f"authors = [{_toml_str(MAINTAINER + ' (conversion, support)')}, {_toml_str(author + ' (original mod)')}]\n"
-        + (f"homepage = {_toml_str(c['url'])}\n" if c.get("url") else "")
-        + "\n"
-        "[tools.mwse]\n"
-        f"lua-mod = {_toml_str(lua_mod_id(name))}\n"
-        + plugins
-    )
+    authors = ", ".join(_toml_str(a) for a in CR.authors_list(c))
+    desc = CR.metadata_description(c, built_by="Built by omw2mwse " + __version__)
+    lines = [
+        "[package]",
+        f"name = {_toml_str(name)}",
+        f"description = {_toml_str(desc)}",
+        f"authors = [{authors}]",
+    ]
+    if c.get("url"):
+        lines.append(f"homepage = {_toml_str(c['url'])}")
+    lines += ["", "[tools.mwse]", f"lua-mod = {_toml_str(lua_mod_id(name))}", ""]
+    return "\n".join(lines) + plugins
 
 
 # ------------------------------------------------------------------ build
@@ -890,7 +877,7 @@ def build(src: Path, writer: Writer, name: str, *, data_prefix: str = "", slug: 
                "description": mcm.get("description", "Values the mod author hard-coded, exposed by omw2mwse. "
                                       "Defaults are the author's values."),
                "conversions": accepted}
-    cred = credits_of(name, sidecar, title, credits, detect_credits([src] + list(meta_dirs or [])))
+    cred = credits_of(name, sidecar, title, credits, detect_credits([src] + list(meta_dirs or []), title_hint=title or name))
     res.credits = cred
     writer.put(f"{mdir}main.lua", text_bytes(render_main(name, scan.scripts, meshmap, probe, cfg,
                                                                         title or cred.get("title"), cred,
@@ -940,16 +927,20 @@ def build(src: Path, writer: Writer, name: str, *, data_prefix: str = "", slug: 
             if new:
                 res.plugins_renamed.append((rel, new))
                 res.notes.append(f"{rel} installed as {new} (same TES3 format; Morrowind loads only .esp/.esm)")
-            writer.put(pl["path"], data)
+            writer.put(pl["path"], _installed_plugin_bytes(data, cred))
         elif pl["placement"] == "extras":
             inst = installed_plugin_rel(rel)
             if inst != rel:
                 res.notes.append(f"{rel} placed at {pl['path']} (renamed; not at the package root)")
             else:
                 res.notes.append(f"{rel} placed at {pl['path']} (not at the package root)")
-            writer.put(pl["path"], data)
+            writer.put(pl["path"], _installed_plugin_bytes(data, cred))
         # placement off: already written under Off/; do not install at the root
+        # (Off/ keeps the original TES3 header byte-identical)
     writer.put(f"{D}{name}-metadata.toml", text_bytes(render_metadata(name, src.name, cred, res.plugins_renamed)))
+    # fomod/info.xml is not written here: several conversions can share one staged
+    # folder and would fight over one file. A packaged archive (the 5-mod bundle)
+    # should include one fomod/info.xml at its root; see CR.render_fomod().
     writer.put(f"{mdir}README-mwsuite.md", text_bytes(render_readme(name, cred, mode, accepted, res.plugins_renamed, res.plugins)))
     res.report_md = render_report(res, mode)
     return res

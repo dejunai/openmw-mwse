@@ -35,7 +35,10 @@ def _mods_in(path: Path, corpus: bool) -> list[Path]:
 
 
 def _credits(a) -> dict:
-    return {"author": a.author, "license": a.license, "url": a.source_url}
+    d = {"author": a.author, "license": a.license, "url": a.source_url}
+    if getattr(a, "description", None):
+        d["description"] = a.description
+    return d
 
 
 def _catalog(a):
@@ -271,6 +274,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     def hard_opts(p):
         p.add_argument("--author", help="original author (credited; default from the sidecar [mod] table)")
+        p.add_argument("--description", help="brief intent of the mod, one or two lines (credited; default from the original README or sidecar [mod] description)")
         p.add_argument("--license", help="original license / permissions (credited)")
         p.add_argument("--source-url", help="original mod page (credited)")
         p.add_argument("--sidecar", help="<Mod>.omw2mwse.toml listing hard-coded values to expose")

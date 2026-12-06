@@ -115,8 +115,8 @@ local sb = page1.sidebar and page1.sidebar.children[1]
 check(sb and sb.text == info1.text, "sidebar repeats the same text")
 check(page1.description:find("nexusmods.com/morrowind/mods/57510", 1, true), "tab credits the original page")
 local synInfo = synT.children[2]
-check(synInfo.text:find("Original mod: Synth\nOriginal author: unknown", 1, true) and synInfo.text:find(SUPPORT, 1, true),
-    "a mod without credits still names itself, 'unknown' author and the support line")
+check(synInfo.text:find("Original mod: Synth\nOriginal author: not named in the original package", 1, true) and synInfo.text:find(SUPPORT, 1, true),
+    "a mod without credits still names itself, says the author was not named, and shows the support line")
 local logged = false
 for _, l in ipairs(W.logs) do
     if l:find("registered LeaveTheLightsOff", 1, true) and l:find(NOTICE, 1, true) and l:find(SUPPORT, 1, true) then logged = true end

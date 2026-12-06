@@ -1,7 +1,7 @@
 # omwcompat runtime
 
 omwcompat is an MWSE Lua library at `Data Files/MWSE/lib/omwcompat.lua` plus `omwcompat/`.
-It runs OpenMW GLOBAL, object-attached, CUSTOM and PLAYER scripts unmodified. Version 0.5.3.
+It runs OpenMW GLOBAL, object-attached, CUSTOM and PLAYER scripts unmodified. Version 0.5.4.
 
 ## Layout
 
@@ -327,6 +327,12 @@ creates a new reference (`findLive`), so repeated swaps do not stack copies.
   (<checks>/s checks, <n>/s onUpdate); timers <n>/s (...); nearby rebuilds <n>/s (reused <n>/s,
   <n> refs/s); wraps <n>/s; swap scans <n>/s (<n> refs/s); Lua heap <KB> KB (all MWSE mods)`.
   omwcompat never writes the config file.
+
+**0.5.4 authors and intent.** Each conversion tab in the MCM can lead with a one- or two-line
+statement of what the original mod does (`credits.description`), then the original author.
+If the original package did not name an author, the tab says `not named in the original
+package`. The converter fills the same fields into `<Mod>-metadata.toml`, `fomod/info.xml`
+and the TES3 header of an installed `.esp`.
 
 ## MENU scripts (0.4.1)
 

@@ -42,17 +42,28 @@ C.DISCLAIMER = {
 -- what a tab shows about the original mod
 function C.about(m)
     local c = m.credits or {}
+    local author = c.author
+    if not author or author == "" or author == "unknown" then
+        author = "not named in the original package"
+    end
     return {
         title = c.title or m.title or m.name,
-        author = c.author or "unknown",
+        author = author,
         url = c.url,
         license = c.license,
+        description = c.description,
     }
 end
 
 function C.aboutLines(m)
     local a = C.about(m)
-    local lines = { "Original mod: " .. a.title, "Original author: " .. a.author }
+    local lines = {}
+    if a.description and a.description ~= "" then
+        lines[#lines + 1] = a.description
+        lines[#lines + 1] = ""
+    end
+    lines[#lines + 1] = "Original mod: " .. a.title
+    lines[#lines + 1] = "Original author: " .. a.author
     if a.url then lines[#lines + 1] = "Original page: " .. a.url end
     if a.license then lines[#lines + 1] = "Original license: " .. a.license end
     lines[#lines + 1] = C.SUPPORT

@@ -34,7 +34,7 @@ from . import tomlcompat  # tomllib on 3.11+, a small built-in reader on 3.9/3.1
 FIELDS_COMMON = {"key", "file", "label", "description", "min", "max", "integer", "default"}
 FIELDS_CONST = FIELDS_COMMON | {"name"}
 FIELDS_LIT = FIELDS_COMMON | {"line", "context", "literal"}
-FIELDS_MOD = {"name", "title", "author", "license", "url", "version"}
+FIELDS_MOD = {"name", "title", "author", "license", "url", "version", "description"}
 
 
 class SidecarError(Exception):

@@ -13,7 +13,7 @@ omw2mwse have agreed on the following, as well as the invocation and JSON below:
   `ok` and the blockers are in `mods[].alerts`); the verdict is the signal, not the
   exit code.
 - tidy passes `--title` and `--author` (and `--license` / `--source-url` when it has
-  them) so the MCM tab does not say "original author: unknown".
+  them) so the MCM tab does not say "original author: not named in the original package".
 - tidy no longer renames plugins. omw2mwse already installs a root-level `.omwaddon`
   as `.esp` (and `.omwgame` as `.esm`); see "Plugins at the Data Files root".
 - tidy `--undo` uses `omw2mwse-manifest.json` until an `omw2mwse revert` command exists.
@@ -138,7 +138,7 @@ are never written under `Off/`.
 | `<Name>.esp` / `<Name>.esm` | root plugins that are required or undetermined (enabled by default), including an `.omwaddon` installed under an `.esp` name |
 | `Extras/<Mod>/...` | plugins that shipped in a package subfolder (not auto-enabled; tidy does not look inside `Extras/`) |
 | `meshes/omwc/<slug>/<hash>.nif` | short aliases for mesh paths longer than 31 chars, copied from `meshes/` in the folder |
-| `<Mod>-metadata.toml` | MWSE metadata with the notice in its description |
+| `<Mod>-metadata.toml` | MWSE metadata: package name, authors (original authors, then `converted for MWSE by dej (dejunai)`), and a brief intent plus a short conversion line |
 
 ### Unified Off layout (conflict-tools `docs/OFF-LAYOUT.md`)
 
@@ -584,13 +584,19 @@ MWManager packed it:
 In game all converted mods share one Mod Config entry, **MW Conversions**: tab 1 is a fixed
 general disclaimer (including that converted mods are for personal use only and must not be
 redistributed), and every converted mod gets its own tab from tab 2 on, always, even with
-nothing to configure. Each tab shows the original mod name, original author and the support
-line. The same text goes in the MWSE.log registration line, the metadata, the README and the
-report. Mod name, author and page come from, in order: `--title` / `--author` / `--license` /
-`--source-url`, the sidecar's `[mod]` table, then metadata found next to the source
-(`fomod/info.xml` Name/Author/Website, or an original `*-metadata.toml`; `convert` also looks in
-the staged folder root). Without any of these the tab says `Original author: unknown`; tidy
-should pass the options when it knows them.
+nothing to configure. Each tab shows a brief intent (when known), the original mod name, the original author and the
+support line. The same credits go in the metadata, the README, the report and (for an installed root plugin) the TES3 header of the `.esp`.
+A packaged archive that Vortex installs (for example the 5-mod bundle) should also include a
+`fomod/info.xml` at its root; `omw2mwse.credits.render_fomod` writes that file. `convert` does
+not put one in the staged folder, because several conversions can share a stage. Off/ originals are not rewritten.
+Mod name, author, intent and page come from, in order: `--title` / `--author` / `--description` /
+`--license` / `--source-url`, the sidecar's `[mod]` table, then the source package itself
+(`fomod/info.xml` Name/Author/Website/Description, an original `*-metadata.toml`, a README,
+a Lua/omwscripts author comment, or a TES3 header whose description belongs to this mod).
+`convert` also looks in the staged folder root. A TES3 header that names a different mod is
+ignored. Names are never invented. Without any author the tab says `Original author: not named
+in the original package` (it does not list "unknown" as an author); tidy should pass `--author`
+and `--description` when it knows them.
 
 ## Migrating a 0.2.0 layout
 

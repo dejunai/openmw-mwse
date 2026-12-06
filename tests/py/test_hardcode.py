@@ -198,18 +198,23 @@ class Convert(unittest.TestCase):
             self.assertEqual(tree(canon), before)  # complete original package, new layout
             self.assertFalse((root / "Off" / "OpenMW" / "Demo").exists())
             self.assertFalse((root / "Off" / "OpenMW").exists())
-            notice = "Unofficial mwsuite conversion of Demo (original author: unknown)"
+            notice = "Unofficial mwsuite conversion of Demo (original author: not named in the original package)"
             self.assertIn(SUPPORT_LINE, m["notice"])
+            self.assertIn(notice, m["notice"])
             meta = (root / "Demo-metadata.toml").read_text(encoding="utf-8")
-            self.assertIn(notice, meta)
+            self.assertIn("Unofficial MWSE conversion of Demo", meta)
+            self.assertIn("converted for MWSE by dej (dejunai)", meta)
+            self.assertNotIn("unknown", meta)
             readme = (root / "MWSE" / "mods" / "mwsuite" / "openmw" / "Demo" / "README-mwsuite.md").read_text(encoding="utf-8")
             self.assertIn("Please do not send bug reports", readme)
             self.assertIn(SUPPORT_LINE, readme)
             self.assertIn(NO_REDISTRIBUTION, readme)
             r = convert(root, "normal", credits={"author": "Someone", "license": "MIT", "url": "https://x"})
             meta = (root / "Demo-metadata.toml").read_text(encoding="utf-8")
-            self.assertIn("(original author: Someone). " + SUPPORT_LINE + " Original license: MIT.", meta)
-            self.assertIn('"Someone (original mod)"', meta)
+            self.assertIn("Unofficial MWSE conversion of Demo by Someone", meta)
+            self.assertIn("converted for MWSE by dej (dejunai)", meta)
+            self.assertIn('"Someone"', meta)
+            self.assertIn("Original license: MIT.", (root / "MWSE" / "mods" / "mwsuite" / "openmw" / "Demo" / "README-mwsuite.md").read_text(encoding="utf-8"))
 
     def test_idempotent(self):
         with tempfile.TemporaryDirectory() as t:
