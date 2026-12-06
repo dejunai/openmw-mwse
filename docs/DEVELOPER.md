@@ -339,6 +339,26 @@ packages also have no author in their own files. The TES3 header of the installe
   is shown as `not named in the original package`, not `unknown`.
 - **Tests.** `tests/py/test_credits.py` (new).
 
+## omwcompat 0.5.5: off copies are reused
+
+The totals line showed `swaps reused a live copy=0` in every session while the save kept
+gaining Generated light records. Findings, from the mock and the Dec 6 captures:
+
+- The counter only counted the live case. The normal swap (R2) resurrects a tombstone, which
+  was never counted, so 0 was expected. `RT.counters.swapResurrected` and
+  `RT.counters.recordsReused` are new and are in the totals line.
+- The captured records (`Generated:0x1,3,5,7,8,a`, then `0xb`, `0xc`) are bounded by the number
+  of distinct light types the mods have swapped, and the restore line lists only those that lost
+  the Off Default bit. They did not grow per cycle in the mock either.
+- Two paths could still add things for good, both now closed. `objects.findTomb` ignored a
+  disabled off-copy reference whose marker was gone and the swap stacked a new reference each
+  cycle (mock: 10 references grew to 15). `RT.createRecord` made a new record on every call of a
+  mod that had lost its own lookup (mock: 15 records for 2 light types over 5 cycles);
+  identical off-copy drafts now map to one record through `state.draftRecords`.
+- **Tests.** `tests/lua/test_v055.lua` (LTLO, 7 day/night cycles, a save/load between every half
+  cycle, lost marker, lost LTLO save data, leaving the cell) and `tests/lua/test_v055_records.lua`
+  (a forgetful mod).
+
 ## Further reading
 
 - [RUNTIME.md](RUNTIME.md): how the emulation works, local scripts, object-lifecycle rules.

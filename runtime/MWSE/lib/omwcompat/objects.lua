@@ -831,17 +831,25 @@ function M.findLive(cell, recordId, pos)
     return nil
 end
 -- R2 helper: tombstoned ref of the same object at (nearly) the same position
+-- 0.5.5: a disabled reference of a generated OFF COPY record at the spot counts as a tombstone even when
+-- its marker is missing (marker data lost when the reference was rebuilt or the save was converted):
+-- only scripts ever place those records, and without this a swap stacked a new reference on every
+-- cycle. A marked tombstone is always preferred. second result: true when the marker was missing.
 function M.findTomb(cell, recordId, pos)
     if not cell then return nil end
     recordId = normId(recordId)
     local perf = M.perf
     perf.refScans = perf.refScans + 1
+    local offCopy = isGeneratedId(recordId) and rt.isOffCopyId and rt.isOffCopyId(recordId)
+    local unmarked
     for ref in cell:iterateReferences(scanFilter(recordId), true) do
         perf.refScanVisits = perf.refScanVisits + 1
-        if not ref.deleted and ref.disabled and near(ref, pos) and lowerId(ref.object) == recordId and isTomb(ref) then
-            return ref
+        if not ref.deleted and ref.disabled and near(ref, pos) and lowerId(ref.object) == recordId then
+            if isTomb(ref) then return ref, false end
+            if offCopy and not unmarked then unmarked = ref end
         end
     end
+    if unmarked then return unmarked, true end
     return nil
 end
 
@@ -854,7 +862,8 @@ function methods:teleport(cellOrName, pos, opts)
         local recordId = rawget(self, "_recordId")
         local tcell = cell or (tes3.getCell and tes3.getCell({ position = pos }))
         local live = M.findLive(tcell, recordId, pos)
-        local tomb = not live and M.findTomb(tcell, recordId, pos) or nil
+        local tomb, unmarked
+        if not live then tomb, unmarked = M.findTomb(tcell, recordId, pos) end
         if live then
             -- idempotent swap: a live reference of this record is already at this spot (for
             -- example an off copy placed by an earlier swap), so use it instead of stacking
@@ -866,7 +875,8 @@ function methods:teleport(cellOrName, pos, opts)
             setTomb(tomb, false)
             tomb:enable()
             bind(self, tomb)
-            rt.log("teleport: resurrected %s (%s)", rawget(self, "_id"), recordId)
+            rt.log("teleport: resurrected %s (%s)%s", rawget(self, "_id"), recordId, unmarked and " (no tombstone marker)" or "")
+            if rt.counters then rt.counters.swapResurrected = rt.counters.swapResurrected + 1 end
         else
             local params = {
                 object = recordId,

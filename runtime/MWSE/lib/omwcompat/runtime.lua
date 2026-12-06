@@ -13,7 +13,7 @@ local timing = require("omwcompat.timing")
 local guards = require("omwcompat.guards")
 local player = require("omwcompat.player")
 
-local RT = { VERSION = "0.5.4", API_REVISION = 70, PROBE_API_REVISION = 100 }
+local RT = { VERSION = "0.5.5", API_REVISION = 70, PROBE_API_REVISION = 100 }
 local LOCAL_FLAG_NAMES
 objects.init(RT)
 settings.init(RT)
@@ -49,6 +49,7 @@ local state = {
     passthrough = {},      -- refs whose next activation goes straight to vanilla
     generated = {},        -- generated record id -> requested model (R4 + parity)
     offCopies = {},        -- generated light id -> true when the draft asked for isOffByDefault (saved)
+    draftRecords = {},     -- 0.5.5: "<mod>|<draft>" -> generated off copy record id, so an identical draft finds its record again (saved)
     idCounter = 0,
     meshmap = {},          -- normalized long model path -> short alias (R4)
     tombs = {},            -- content ref id -> true while removed by a script (R1)
@@ -810,11 +811,43 @@ local function enforceOffFlag(obj, id, where)
     return true
 end
 
+-- Key of an off-copy light draft: the mod, the template record and every field the draft sets.
+-- nil for any other draft (those always get a new record, as in OpenMW).
+local function offDraftKey(m, draft, template)
+    if draft._draftType ~= objects.types.Light or draft.isOffByDefault ~= true then return nil end
+    local keys = {}
+    for k, v in pairs(draft) do
+        if type(k) == "string" and k:sub(1, 1) ~= "_" and k ~= "template" and type(v) ~= "table" and type(v) ~= "function" then
+            keys[#keys + 1] = k
+        end
+    end
+    table.sort(keys)
+    local parts = { tostring(m and m.name or "?"), objects.normId(tostring(template.id)) }
+    for _, k in ipairs(keys) do parts[#parts + 1] = k .. "=" .. tostring(draft[k]) end
+    return table.concat(parts, "|")
+end
+
 function RT.createRecord(m, draft)
     if type(draft) ~= "table" or not draft._draftType then error("createRecord: argument must come from createRecordDraft", 2) end
     local T = draft._draftType
     local template = draft.template and objects.tesObjectOfRecord(draft.template)
     if not template then error("createRecord: drafts without a template are not supported (MVP)", 2) end
+    -- 0.5.5: an identical off-copy draft from the same mod (same template, same fields) gets the record it
+    -- got before, whether that was this session or a saved one. The converted mods keep their own
+    -- lookup and normally never ask twice, but a lost or partly restored lookup used to mint a new
+    -- Generated record for every light type on every such load, and each stays in the save for good.
+    local dkey = offDraftKey(m, draft, template)
+    if dkey then
+        local known = state.draftRecords[dkey]
+        local obj = known and tes3.getObject(known)
+        if obj and obj.objectType == tes3.objectType.light then
+            state.offCopies[objects.normId(known)] = true
+            enforceOffFlag(obj, known, "createRecord")
+            RT.counters.recordsReused = RT.counters.recordsReused + 1
+            RT.log("createRecord %s <- %s: reused the off copy record of an identical draft", known, template.id)
+            return objects.recordOf(obj)
+        end
+    end
     local id = newGeneratedId()
     local copy = template:createCopy({ id = id })
     if not copy then error("createRecord: createCopy failed", 2) end
@@ -832,6 +865,7 @@ function RT.createRecord(m, draft)
     if draft.isOffByDefault == true and T == objects.types.Light then
         state.offCopies[objects.normId(id)] = true
         enforceOffFlag(copy, id, "createRecord")
+        if dkey then state.draftRecords[dkey] = id end
     end
     if draft.model then
         local mesh, how = RT.resolveMesh(m, draft.model)
@@ -1112,7 +1146,7 @@ function RT.onSave()
         end
     end
     pdata[RT_KEY] = serial.encode({ v = 1, generated = state.generated, idCounter = state.idCounter, tombs = state.tombs,
-        attached = state.attached, offCopies = state.offCopies }, objectIdFor)
+        attached = state.attached, offCopies = state.offCopies, draftRecords = state.draftRecords }, objectIdFor)
 end
 
 -- Start one mod's global scripts from its save payload string (nil: a new start, onInit).
@@ -1235,6 +1269,7 @@ function RT.onLoaded(e)
     state.tombs = rtp and rtp.tombs or {}
     state.attached = rtp and rtp.attached or {}
     state.offCopies = rtp and rtp.offCopies or {}
+    state.draftRecords = rtp and rtp.draftRecords or {}
     state.recoveredOffCopies = recoverOffCopies(pdata)
     state.playerInst = nil
     for _, m in ipairs(mods) do
@@ -1595,18 +1630,20 @@ end
 -- Voice-over (isVoiceover) is never blocked.
 RT.soundGate = { enabled = true, removed = 0, disabled = 0, offCopy = 0, oneOff = 0, rateLimited = 0 }
 -- Other things the library counts without a log line of their own (RT.log is debug-only).
-RT.counters = { swapReused = 0 }
+RT.counters = { swapReused = 0, swapResurrected = 0, recordsReused = 0 }
 local lastTotals
 -- One "totals" line per save, only when something changed since the previous line, so a long session
 -- shows how often the gate, the rate limit and the swap reuse really fired (the per-case lines above
 -- log only the first case of each kind).
 function RT.logTotals()
     local g, c = RT.soundGate, RT.counters
-    local line = string.format("[omwcompat] totals so far: sound gate removed=%d disabled=%d offCopy=%d oneOff=%d, rate limited=%d, swaps reused a live copy=%d",
-        g.removed or 0, g.disabled or 0, g.offCopy or 0, g.oneOff or 0, g.rateLimited or 0, c.swapReused or 0)
+    -- 0.5.5: "swaps reused a live copy" alone stayed 0 for ever, because the normal swap reuses a tombstoned
+    -- copy (a removed off copy, or a removed original, comes back instead of a new reference).
+    local line = string.format("[omwcompat] totals so far: sound gate removed=%d disabled=%d offCopy=%d oneOff=%d, rate limited=%d, swaps reused a live copy=%d, resurrected a tombstoned copy=%d, off-copy records reused=%d",
+        g.removed or 0, g.disabled or 0, g.offCopy or 0, g.oneOff or 0, g.rateLimited or 0, c.swapReused or 0, c.swapResurrected or 0, c.recordsReused or 0)
     if line ~= lastTotals then
         lastTotals = line
-        local total = (g.removed or 0) + (g.disabled or 0) + (g.offCopy or 0) + (g.oneOff or 0) + (g.rateLimited or 0) + (c.swapReused or 0)
+        local total = (g.removed or 0) + (g.disabled or 0) + (g.offCopy or 0) + (g.oneOff or 0) + (g.rateLimited or 0) + (c.swapReused or 0) + (c.swapResurrected or 0) + (c.recordsReused or 0)
         if total > 0 then writeLib(line) end
     end
 end

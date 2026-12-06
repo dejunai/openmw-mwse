@@ -1,7 +1,7 @@
 # omwcompat runtime
 
 omwcompat is an MWSE Lua library at `Data Files/MWSE/lib/omwcompat.lua` plus `omwcompat/`.
-It runs OpenMW GLOBAL, object-attached, CUSTOM and PLAYER scripts unmodified. Version 0.5.4.
+It runs OpenMW GLOBAL, object-attached, CUSTOM and PLAYER scripts unmodified. Version 0.5.5.
 
 ## Layout
 
@@ -307,7 +307,7 @@ creates a new reference (`findLive`), so repeated swaps do not stack copies.
 - *Totals line.* On each save, if the sound gate counts (`removed`, `disabled`, `offCopy`,
   `oneOff`), the rate-limit count or the swap-reuse count changed, one line is written:
   `[omwcompat] totals so far: sound gate removed=N disabled=N offCopy=N oneOff=N, rate limited=N,
-  swaps reused a live copy=N`. The per-case lines still log only the first case of each kind.
+  swaps reused a live copy=N` (0.5.5 adds `, resurrected a tombstoned copy=N, off-copy records reused=N`). The per-case lines still log only the first case of each kind.
 - *Restore line.* `restored 'off by default' on N generated off-copy light record(s) from this
   save (Generated:0x5, ...)` now names the records. It appears on every load of a save that holds
   such copies, because the bit does not persist in the save for those records.
@@ -333,6 +333,24 @@ statement of what the original mod does (`credits.description`), then the origin
 If the original package did not name an author, the tab says `not named in the original
 package`. The converter fills the same fields into `<Mod>-metadata.toml`, `fomod/info.xml`
 and the TES3 header of an installed `.esp`.
+
+**0.5.5 off-copy reuse.** Day/night swaps (Leave The Lights Off, No Fires in Bad Weather) must
+reuse the off copy they made, not make another one:
+
+- *Counter.* `swaps reused a live copy` only counts a swap that finds an enabled copy already
+  at the spot. The normal swap finds a removed copy kept as a tombstone and brings it back, so
+  that count stayed 0 for ever. The totals line now also shows `resurrected a tombstoned copy=N`
+  (a removed off copy or original brought back) and `off-copy records reused=N`.
+- *Tombstones without a marker.* A disabled reference of a generated off-copy record at the
+  spot is reused even when its tombstone marker is missing; before, a swap then stacked a new
+  reference on every cycle. A marked tombstone is still preferred.
+- *Records.* `createRecord` of an identical off-copy light draft (same mod, template and
+  fields) returns the record it made before, this session or from the save (`draftRecords` in
+  the runtime payload), so a converted mod that lost its own lookup no longer adds Generated
+  records. Other drafts still get a new record each time. The Off Default restore on load and
+  the sound gate are unchanged.
+- *In omwcompat.log* a healthy session shows a reuse count above 0 and a `restored 'off by
+  default' on N` count that stays the same from load to load.
 
 ## MENU scripts (0.4.1)
 
