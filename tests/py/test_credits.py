@@ -170,7 +170,12 @@ class ConvertWrites(unittest.TestCase):
             self.assertIn("Turns lanterns off by day", meta)
             self.assertIn("OwnlyMe", meta)
             self.assertIn(CONVERTER_CREDIT, meta)
+            main = (root / "MWSE" / "mods" / "mwsuite" / "openmw" / "Demo" / "main.lua").read_text(encoding="utf-8")
+            self.assertIn('credits = { author = "OwnlyMe"', main)
+            self.assertNotIn("['", main)
+            self.assertNotIn('authors =', main)
             # Off original bytes unchanged
+
             self.assertEqual((root / "Off" / "Demo" / "OpenMW" / "Demo.omwaddon").read_bytes(), junk)
 
 

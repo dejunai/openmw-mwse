@@ -335,9 +335,9 @@ def metadata_description(c: dict, built_by: str = "") -> str:
     title = c.get("title") or "this mod"
     auth = original_author_line(c)
     if auth == UNKNOWN_AUTHOR:
-        conv = f"Unofficial MWSE conversion of {title}. {CONVERTER_CREDIT}."
+        conv = f"Unofficial MWSE conversion of {title}. Converted for MWSE by dej (dejunai)."
     else:
-        conv = f"Unofficial MWSE conversion of {title} by {auth}. {CONVERTER_CREDIT}."
+        conv = f"Unofficial MWSE conversion of {title} by {auth}. Converted for MWSE by dej (dejunai)."
     parts = [p for p in (intent, conv) if p]
     if built_by:
         parts.append(built_by.rstrip(".") + ".")

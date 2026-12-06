@@ -622,7 +622,10 @@ def render_main(name: str, scripts, meshmap: dict[str, str], probe: bool = False
     if title:
         lines.append(f"    title = {lua_str(title)},")
     if credits:
-        lines.append("    credits = { " + ", ".join(f"{k} = {lua_str(str(v))}" for k, v in sorted(credits.items())) + " },")
+        parts = [f"{k} = {lua_str(v)}" for k, v in sorted(credits.items())
+                 if k != "authors" and isinstance(v, str) and v]
+        if parts:
+            lines.append("    credits = { " + ", ".join(parts) + " },")
     lines += [f"    root = {lua_str('Data Files/' + SUITE_DIR + '/' + name + '/omw/')},", "    scripts = {"]
     for s in scripts:
         flags = ", ".join(lua_str(f) for f in s.flags)
