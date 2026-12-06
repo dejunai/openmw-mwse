@@ -5,30 +5,50 @@ local M = {}
 local function isnum(x) return type(x) == "number" end
 
 ---------------------------------------------------------------- Vector2/3/4
+-- 0.5.3: no varargs table, no per-call closure and no unpack per vector: positions and their
+-- differences are made for every actor a script looks at (thousands a second in a busy exterior).
+local OP_ADD = function(p, q) return p + q end
+local OP_SUB = function(p, q) return p - q end
+local OP_MUL = function(p, q) return p * q end
+local OP_DIV = function(p, q) return p / q end
+local OP_NEG = function(p) return -p end
+local OP_ID = function(p) return p end
 local function makeVector(n, tag)
     local mt = { __omwtype = tag }
     mt.__index = mt
     local names = { "x", "y", "z", "w" }
-    local function new(...)
-        local a = { ... }
-        local v = {}
-        for i = 1, n do v[names[i]] = a[i] or 0 end
-        return setmetatable(v, mt)
+    local new
+    if n == 2 then
+        new = function(x, y) return setmetatable({ x = x or 0, y = y or 0 }, mt) end
+    elseif n == 3 then
+        new = function(x, y, z) return setmetatable({ x = x or 0, y = y or 0, z = z or 0 }, mt) end
+    else
+        new = function(x, y, z, w) return setmetatable({ x = x or 0, y = y or 0, z = z or 0, w = w or 0 }, mt) end
     end
     local function each(a, b, f)
-        local r = {}
-        for i = 1, n do local k = names[i]; r[i] = f(a[k], b and (isnum(b) and b or b[k])) end
-        return new(unpack(r, 1, n))
+        local bn = isnum(b)
+        if n == 3 then
+            if b == nil then return new(f(a.x), f(a.y), f(a.z)) end
+            if bn then return new(f(a.x, b), f(a.y, b), f(a.z, b)) end
+            return new(f(a.x, b.x), f(a.y, b.y), f(a.z, b.z))
+        elseif n == 2 then
+            if b == nil then return new(f(a.x), f(a.y)) end
+            if bn then return new(f(a.x, b), f(a.y, b)) end
+            return new(f(a.x, b.x), f(a.y, b.y))
+        end
+        if b == nil then return new(f(a.x), f(a.y), f(a.z), f(a.w)) end
+        if bn then return new(f(a.x, b), f(a.y, b), f(a.z, b), f(a.w, b)) end
+        return new(f(a.x, b.x), f(a.y, b.y), f(a.z, b.z), f(a.w, b.w))
     end
-    mt.__add = function(a, b) return each(a, b, function(p, q) return p + q end) end
-    mt.__sub = function(a, b) return each(a, b, function(p, q) return p - q end) end
+    mt.__add = function(a, b) return each(a, b, OP_ADD) end
+    mt.__sub = function(a, b) return each(a, b, OP_SUB) end
     mt.__mul = function(a, b)
         if isnum(a) then a, b = b, a end
-        if isnum(b) then return each(a, b, function(p, q) return p * q end) end
+        if isnum(b) then return each(a, b, OP_MUL) end
         return a:dot(b)
     end
-    mt.__div = function(a, b) return each(a, b, function(p, q) return p / q end) end
-    mt.__unm = function(a) return each(a, nil, function(p) return -p end) end
+    mt.__div = function(a, b) return each(a, b, OP_DIV) end
+    mt.__unm = function(a) return each(a, nil, OP_NEG) end
     mt.__eq = function(a, b)
         for i = 1, n do if a[names[i]] ~= b[names[i]] then return false end end
         return true
@@ -38,7 +58,13 @@ local function makeVector(n, tag)
         for i = 1, n do p[i] = string.format("%g", a[names[i]]) end
         return "(" .. table.concat(p, ", ") .. ")"
     end
-    function mt:dot(b) local s = 0; for i = 1, n do s = s + self[names[i]] * b[names[i]] end; return s end
+    if n == 3 then
+        function mt:dot(b) return self.x * b.x + self.y * b.y + self.z * b.z end
+    elseif n == 2 then
+        function mt:dot(b) return self.x * b.x + self.y * b.y end
+    else
+        function mt:dot(b) local s = 0; for i = 1, n do s = s + self[names[i]] * b[names[i]] end; return s end
+    end
     function mt:length2() return self:dot(self) end
     function mt:length() return math.sqrt(self:dot(self)) end
     function mt:normalize()
@@ -46,9 +72,9 @@ local function makeVector(n, tag)
         if l == 0 then return new(), 0 end
         return self / l, l
     end
-    function mt:emul(b) return each(self, b, function(p, q) return p * q end) end
-    function mt:ediv(b) return each(self, b, function(p, q) return p / q end) end
-    function mt:copy() return each(self, nil, function(p) return p end) end
+    function mt:emul(b) return each(self, b, OP_MUL) end
+    function mt:ediv(b) return each(self, b, OP_DIV) end
+    function mt:copy() return each(self, nil, OP_ID) end
     if n == 3 then
         function mt:cross(b)
             return new(self.y * b.z - self.z * b.y, self.z * b.x - self.x * b.z, self.x * b.y - self.y * b.x)

@@ -22,7 +22,10 @@ local wrappers = {}      -- id -> wrapper (session cache)
 local sessionCounter = 0
 
 function M.init(runtime) rt = runtime end
-function M.reset() wrappers = {} end
+-- engine-read counters for the opt-in perf line (0.5.3); runtime.lua reads and resets them
+M.perf = { wraps = 0, nearbyBuilds = 0, nearbyReuses = 0, nearbyVisits = 0, refScans = 0, refScanVisits = 0 }
+local idCache
+function M.reset() wrappers = {}; idCache = setmetatable({}, { __mode = "k" }) end
 
 local OBJ = { __omwtype = "GameObject" }
 
@@ -41,10 +44,19 @@ M.lowerId = lowerId
 -- the runtime save payload (state.tombs), so omwcompat never has to touch ref.data
 -- on them. For item references ref.data IS the itemData table; creating itemData
 -- on every lantern would stop picked-up items from stacking.
+-- 0.5.3: cached per reference. A reference's plugin and form id never change, and MWSE keeps
+-- one userdata per live object (dropped when the object is destroyed), so a weak table keyed
+-- by the reference is safe. Saves two engine reads and three string builds per call; isTomb,
+-- refId and wrap call this for every actor, every frame.
+local cidCache = setmetatable({}, { __mode = "k" })
 local function contentId(ref)
-    local sm, fid = ref.sourceMod, ref.sourceFormId
-    if sm and fid and fid ~= 0 then return "c:" .. tostring(sm):lower() .. ":" .. tostring(fid) end
-    return nil
+    local c = cidCache[ref]
+    if c == nil then
+        local sm, fid = ref.sourceMod, ref.sourceFormId
+        if sm and fid and fid ~= 0 then c = "c:" .. tostring(sm):lower() .. ":" .. tostring(fid) else c = false end
+        cidCache[ref] = c
+    end
+    return c or nil
 end
 M.contentId = contentId
 
@@ -121,13 +133,19 @@ end
 --                       persist == true (we created the ref, or a script saved it);
 --                       otherwise a session-only id (weak table keyed by the ref).
 local sessionIds = setmetatable({}, { __mode = "k" })
+-- 0.5.3: the id of a reference is cached per session (idCache, weak keys, cleared by M.reset on
+-- load) once it is a content id or a persistent one; session-only ids are not cached here so a
+-- later persist == true still upgrades them.
+idCache = setmetatable({}, { __mode = "k" })
 function M.refId(ref, persist)
+    local cached = idCache[ref]
+    if cached then return cached end
     if tes3.player and ref == tes3.player then return "player" end   -- stable across saves
     local cid = contentId(ref)
-    if cid then return cid end
+    if cid then idCache[ref] = cid; return cid end
     if hasLuaData(ref) then
         local d = ref.data
-        if d and d.omwcompat_id then return d.omwcompat_id end
+        if d and d.omwcompat_id then idCache[ref] = d.omwcompat_id; return d.omwcompat_id end
     end
     local sid = sessionIds[ref]
     if persist and ref.supportsLuaData then
@@ -135,6 +153,7 @@ function M.refId(ref, persist)
         ref.data.omwcompat_id = id
         ref.modified = true
         sessionIds[ref] = id
+        idCache[ref] = id
         return id
     end
     if not sid then
@@ -177,10 +196,12 @@ end
 
 function M.wrap(ref)
     if ref == nil then return nil end
+    M.perf.wraps = M.perf.wraps + 1
     local id = M.refId(ref, false)
     local w = wrappers[id]
     if w then
-        if not rawget(w, "_h") or not rawget(w, "_h"):valid() then rawset(w, "_h", handleOf(ref)) end
+        local h = rawget(w, "_h")
+        if not h or not h:valid() then rawset(w, "_h", handleOf(ref)) end
         return w
     end
     w = setmetatable({ _id = id, _h = handleOf(ref) }, OBJ)
@@ -520,7 +541,23 @@ local getters = {
         return o and TYPE_BY_OT[o.objectType] or nil
     end,
     cell = function(w, ref) return ref and M.cellOf(ref.cell) or nil end,
-    position = function(w, ref) return ref and vec3(ref.position) or nil end,
+    -- 0.5.3: within one omwcompat frame the same object's position is read once from the engine
+    -- (OpenMW vectors are immutable values, so handing out the same one is safe). Scripts that
+    -- loop over nearby actors read self.position once per actor; this keeps it to one read.
+    -- Only while frameWork runs (rt._state.inFrame); any teleport bumps rt._state.posGen, which
+    -- drops every cached position.
+    position = function(w, ref)
+        if not ref then return nil end
+        local st = rt._state
+        if st.inFrame then
+            local key = st.frame * 65536 + (st.posGen or 0)
+            if rawget(w, "_pf") == key then return rawget(w, "_pv") end
+            local v = vec3(ref.position)
+            rawset(w, "_pf", key); rawset(w, "_pv", v)
+            return v
+        end
+        return vec3(ref.position)
+    end,
     rotation = function(w, ref) return ref and rotOf(ref.orientation) or util.transform.identity end,
     startingPosition = function(w, ref) return ref and vec3(ref.startingPosition or ref.position) or nil end,
     startingRotation = function(w, ref) return ref and rotOf(ref.startingOrientation or ref.orientation) or util.transform.identity end,
@@ -684,6 +721,7 @@ OBJ.__newindex = function(w, k, v)
         end
         local ref = refOf(w)
         if not ref then error("GameObject.enabled: invalid object", 2) end
+        if M.worldChanged then M.worldChanged() end
         if v then
             scriptDisabled[ref] = nil
             ref:enable()
@@ -707,7 +745,14 @@ function methods:isValid()
     return ref ~= nil and not ref.deleted and not isTomb(ref)
 end
 
+local function movedSomething()
+    local st = rt._state
+    st.posGen = (st.posGen or 0) + 1
+    if M.worldChanged then M.worldChanged() end
+end
+M.movedSomething = movedSomething
 local function bind(w, ref, persist)
+    movedSomething()
     rawset(w, "_limbo", nil); rawset(w, "_recordId", nil); rawset(w, "_count", nil)
     local id = M.refId(ref, persist)
     rawset(w, "_id", id); rawset(w, "_h", handleOf(ref))
@@ -720,6 +765,7 @@ function methods:remove(count)
     local ref = refOf(self)
     if not ref or ref.deleted or isTomb(ref) then return end
     silence(ref)
+    if M.worldChanged then M.worldChanged() end
     rawset(self, "_removedRecordId", lowerId(ref.object))
     if not contentId(ref) and hasLuaData(ref) and ref.data.omwcompat_created then
         -- disabled and tombstoned, not deleted: MWSE's cell:iterateReferences skips deleted
@@ -757,14 +803,29 @@ local function silenceOffCopy(ref)
     if obj.isOffByDefault or (rt.isOffCopyId and rt.isOffCopyId(obj.id)) then silence(ref) end
 end
 -- a live (enabled, not deleted, not tombstoned) reference of recordId at (nearly) pos
+-- 0.5.3: both scans ask MWSE for the record's object type only (cell:iterateReferences filters
+-- in the engine and skips deleted references; findLive also skips disabled ones there) and test
+-- the position before anything else, so a swap no longer reads every reference of the cell.
+-- Each light swap runs one or two of these, and LTLO swaps every whitelisted light of a cell
+-- when the player enters it.
+local function scanFilter(recordId)
+    local o = tes3.getObject and tes3.getObject(recordId)
+    return o and o.objectType or nil
+end
+local function near(ref, pos)
+    local p = ref.position
+    local dx, dy, dz = p.x - pos.x, p.y - pos.y, p.z - pos.z
+    return dx * dx + dy * dy + dz * dz <= EPS * EPS
+end
 function M.findLive(cell, recordId, pos)
     if not cell or not pos then return nil end
     recordId = normId(recordId)
-    for ref in cell:iterateReferences(nil) do
-        if not ref.deleted and not ref.disabled and not isTomb(ref) and lowerId(ref.object) == recordId then
-            local p = ref.position
-            local dx, dy, dz = p.x - pos.x, p.y - pos.y, p.z - pos.z
-            if dx * dx + dy * dy + dz * dz <= EPS * EPS then return ref end
+    local perf = M.perf
+    perf.refScans = perf.refScans + 1
+    for ref in cell:iterateReferences(scanFilter(recordId), false) do
+        perf.refScanVisits = perf.refScanVisits + 1
+        if not ref.deleted and not ref.disabled and near(ref, pos) and lowerId(ref.object) == recordId and not isTomb(ref) then
+            return ref
         end
     end
     return nil
@@ -773,11 +834,12 @@ end
 function M.findTomb(cell, recordId, pos)
     if not cell then return nil end
     recordId = normId(recordId)
-    for ref in cell:iterateReferences(nil) do
-        if not ref.deleted and ref.disabled and isTomb(ref) and lowerId(ref.object) == recordId then
-            local p = ref.position
-            local dx, dy, dz = p.x - pos.x, p.y - pos.y, p.z - pos.z
-            if dx * dx + dy * dy + dz * dz <= EPS * EPS then return ref end
+    local perf = M.perf
+    perf.refScans = perf.refScans + 1
+    for ref in cell:iterateReferences(scanFilter(recordId), true) do
+        perf.refScanVisits = perf.refScanVisits + 1
+        if not ref.deleted and ref.disabled and near(ref, pos) and lowerId(ref.object) == recordId and isTomb(ref) then
+            return ref
         end
     end
     return nil
@@ -825,6 +887,7 @@ function methods:teleport(cellOrName, pos, opts)
     end
     local ref = refOf(self)
     if not ref then error("teleport of invalid object", 2) end
+    movedSomething()
     tes3.positionCell({ reference = ref, cell = cell, position = { pos.x, pos.y, pos.z },
         orientation = rot and { rot.ax, rot.ay, rot.az } or nil })
     rt.objectBecameActive(self)

@@ -1,7 +1,7 @@
 # omwcompat runtime
 
 omwcompat is an MWSE Lua library at `Data Files/MWSE/lib/omwcompat.lua` plus `omwcompat/`.
-It runs OpenMW GLOBAL, object-attached, CUSTOM and PLAYER scripts unmodified. Version 0.5.2.
+It runs OpenMW GLOBAL, object-attached, CUSTOM and PLAYER scripts unmodified. Version 0.5.3.
 
 ## Layout
 
@@ -311,6 +311,22 @@ creates a new reference (`findLive`), so repeated swaps do not stack copies.
 - *Restore line.* `restored 'off by default' on N generated off-copy light record(s) from this
   save (Generated:0x5, ...)` now names the records. It appears on every load of a save that holds
   such copies, because the bit does not persist in the save for those records.
+
+**0.5.3 performance.** Busy exteriors cost less per frame; behaviour is unchanged:
+
+- `nearby.actors` and the other `nearby` lists are kept between frames. A list is rebuilt after
+  0.25 s of game time, or right after a reference becomes active or inactive, or a script removes,
+  enables, disables, creates or moves an object. A reference disabled by a non-omwcompat mod can
+  stay in the list for up to 0.25 s.
+- Local scripts without onUpdate are checked for "still in the world" every 10 frames and right
+  before one of their timers fires, instead of every frame.
+- `world.mwscript.getGlobalScript(id)` returns the same object each time for that id.
+- An optional perf line goes to omwcompat.log when `Data Files/MWSE/config/omwcompat.json` holds
+  `{ "perfLogSeconds": 30 }` (0 or no file: off; values under 10 count as 10):
+  `[omwcompat 0.5.3] perf: <frames> frames, <ms> ms/frame omwcompat (worst ...); local scripts <n>
+  (<checks>/s checks, <n>/s onUpdate); timers <n>/s (...); nearby rebuilds <n>/s (reused <n>/s,
+  <n> refs/s); wraps <n>/s; swap scans <n>/s (<n> refs/s); Lua heap <KB> KB (all MWSE mods)`.
+  omwcompat never writes the config file.
 
 ## MENU scripts (0.4.1)
 

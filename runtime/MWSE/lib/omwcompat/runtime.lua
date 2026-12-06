@@ -13,7 +13,7 @@ local timing = require("omwcompat.timing")
 local guards = require("omwcompat.guards")
 local player = require("omwcompat.player")
 
-local RT = { VERSION = "0.5.2", API_REVISION = 70, PROBE_API_REVISION = 100 }
+local RT = { VERSION = "0.5.3", API_REVISION = 70, PROBE_API_REVISION = 100 }
 local LOCAL_FLAG_NAMES
 objects.init(RT)
 settings.init(RT)
@@ -21,6 +21,8 @@ actors.init(RT, objects)
 guards.init(RT, objects)
 player.init(RT, objects)
 objects.controlsOf = actors.controlsOf
+-- 0.5.3: anything that can change what nearby.* returns drops the cached lists
+objects.worldChanged = actors.invalidateNearby
 timing.version = RT.VERSION
 timing.guardStats = function()
     local out = {}
@@ -53,6 +55,8 @@ local state = {
     localActive = {},      -- object id -> { key, self, scripts } for objects with local scripts in an active cell
     attached = {},         -- object id -> { { mod, path, initData } } CUSTOM scripts added with addScript (saved)
     playerInst = nil,      -- the player's local-script instance (PLAYER scripts and scripts added to the player)
+    inFrame = false,       -- true while frameWork runs (objects.lua caches positions per frame then)
+    posGen = 0,            -- bumped by every teleport (drops the per-frame position cache)
 }
 RT._state = state
 
@@ -247,8 +251,22 @@ local function now(kind)
     return state.simTime
 end
 local function addTimer(t) timers[#timers + 1] = t end
+local localStillActive   -- defined with the local-script code below
+local timerPerf = { fired = 0, skippedInactive = 0 }
+RT.timerPerf = timerPerf
 local function tickTimers()
-    if #timers == 0 then return end
+    local n = #timers
+    if n == 0 then return end
+    -- 0.5.3: most frames nothing is due; find that out without building two new lists every frame
+    local sim, any = state.simTime, false
+    for i = 1, n do
+        local t = timers[i]
+        if (t.script and t.script.dead) or (t.kind == "sim" and sim >= t.at) or (t.kind ~= "sim" and now(t.kind) >= t.at) then
+            any = true
+            break
+        end
+    end
+    if not any then return end
     local due, keep = {}, {}
     for _, t in ipairs(timers) do
         if t.script and t.script.dead then
@@ -264,7 +282,20 @@ local function tickTimers()
             fn = t.script.callbacks[t.name]
             if not fn then RT.warn("timer callback '%s' not registered in %s", t.name, t.script.path) end
         end
-        if fn then safecall(t.script.path .. " timer", fn, t.arg) end
+        local S = t.script
+        if fn and S and S.inst and not S.dead and not localStillActive(S.inst) then
+            -- 0.5.3: local scripts are checked for "still in the world" a few times a second
+            -- (RT.updateLocals); a timer of one whose object went away since is not run
+            timerPerf.skippedInactive = timerPerf.skippedInactive + 1
+            fn = nil
+        end
+        if fn and S and not S.dead then
+            timerPerf.fired = timerPerf.fired + 1
+            -- timed like engine handlers, so timer-driven scripts show up in the timing line
+            RT.callHandler(S, "timer", fn, t.arg)
+        elseif fn and not S then
+            safecall("timer", fn, t.arg)
+        end
     end
 end
 
@@ -707,32 +738,41 @@ end
 -- writing one raises. .isRunning = true/false starts/stops the global script.
 -- Returns nil when no script with that id exists. The player argument is accepted
 -- and ignored (single player).
+-- 0.5.3: one object per script id and session (No Fires in Bad Weather asks for it on every
+-- frame), and no new closures per variable read. Cleared on load (RT.onLoaded).
+local globalScriptCache = {}
+local function getContext(script) return script.context end
+local function readVar(c, k) return c[k] end
+local function writeVar(c, k, v) c[k] = v end
 function RT.getGlobalScript(recordId, player)
     if type(recordId) ~= "string" then error("getGlobalScript: recordId must be a string", 2) end
+    local ck = recordId:lower()
+    local hit = globalScriptCache[ck]
+    if hit and player == nil then return hit end
     local script = tes3.getScript(recordId)
     if not script then return nil end
     local id = script.id or recordId
     local function ctx()
-        local ok, c = pcall(function() return script.context end)
+        local ok, c = pcall(getContext, script)
         return ok and c or nil
     end
     local variables = setmetatable({}, {
         __index = function(_, k)
             local c = ctx()
             if not c then return nil end
-            local ok, v = pcall(function() return c[k] end)
+            local ok, v = pcall(readVar, c, k)
             if ok then return v end
             return nil
         end,
         __newindex = function(_, k, v)
             local c = ctx()
             if not c then error("omwcompat: mwscript " .. id .. " has no variable context", 2) end
-            local ok = pcall(function() c[k] = v end)
+            local ok = pcall(writeVar, c, k, v)
             if not ok then error("omwcompat: mwscript " .. id .. " has no variable " .. tostring(k), 2) end
         end,
     })
     local running = nil
-    return setmetatable({ recordId = id:lower(), variables = variables, player = player }, {
+    local obj = setmetatable({ recordId = id:lower(), variables = variables, player = player }, {
         __index = function(_, k) if k == "isRunning" then return running end end,
         __newindex = function(t, k, v)
             if k == "isRunning" then
@@ -743,7 +783,10 @@ function RT.getGlobalScript(recordId, player)
             end
         end,
     })
+    if player == nil then globalScriptCache[ck] = obj end
+    return obj
 end
+function RT.resetGlobalScriptCache() globalScriptCache = {} end
 
 -- Off copies (LTLO / NFiBW). The bundled-session save sss_q_1796317612.ess stores LTLO's generated
 -- copies of non-carriable lights (torches, tiki torches: time -1, no FNAM) WITHOUT the "off by
@@ -1178,6 +1221,7 @@ function RT.onLoaded(e)
     state.passthrough = {}
     state.activation = nil
     objects.reset(); objects.resetCells(); objects.resetRecordCaches()
+    actors.resetNearby(); RT.resetGlobalScriptCache()
     resetInterfaces(); scriptInterfaces = {}
     settings.reset()
     local pdata = tes3.player and tes3.player.data or {}
@@ -1431,26 +1475,69 @@ function RT.detachLocal(key)
 end
 
 function RT.onReferenceDeactivated(ref)
+    actors.invalidateNearby()
     if not state.ready or not ref then return end
     local ok, key = pcall(objects.refId, ref, false)
     if ok and state.localActive[key] then RT.detachLocal(key) end
 end
 
+-- 0.5.3: "is the object still in the world" used to be asked of every local-script instance on
+-- every frame (four to six engine reads each), although most of them have no onUpdate: a CREATURE
+-- script like Wildlife Attacks NPCs Too sits on every creature and only runs from a timer. Now an
+-- instance with an onUpdate handler is checked every frame before it runs, as before; the others
+-- are checked every LOCAL_CHECK_FRAMES frames, spread over the frames, and right before one of
+-- their timers fires (tickTimers). referenceDeactivated still detaches at once.
+local LOCAL_CHECK_FRAMES = 10
+RT.LOCAL_CHECK_FRAMES = LOCAL_CHECK_FRAMES
+local localPerf = { checks = 0, updates = 0 }
+RT.localPerf = localPerf
+local checkSpread = 0
+local function instStillThere(inst)
+    if inst == state.playerInst then return true end
+    localPerf.checks = localPerf.checks + 1
+    local ref = objects.refOf(inst.self)
+    return ref ~= nil and not ref.deleted and not ref.disabled and not objects.isTomb(ref)
+end
+localStillActive = function(inst)
+    if state.localActive[inst.key] ~= inst then return false end
+    if instStillThere(inst) then return true end
+    RT.detachLocal(inst.key)
+    return false
+end
 function RT.updateLocals(dt)
     if next(state.localActive) == nil then return end
-    local gone = {}
+    local frame = state.frame
+    local gone
     for key, inst in pairs(state.localActive) do
-        local ref = objects.refOf(inst.self)
-        if not ref or ref.deleted or ref.disabled or objects.isTomb(ref) then
-            gone[#gone + 1] = key
-        elseif dt > 0 then
+        local hasUpdate = false
+        if dt > 0 then
             for _, S in ipairs(inst.scripts) do
-                local h = S.engineHandlers.onUpdate
-                if h and not S.dead then callHandler(S, "onUpdate", h, dt) end
+                if S.engineHandlers.onUpdate and not S.dead then hasUpdate = true; break end
+            end
+        end
+        local due = inst.checkAt
+        if not due then
+            checkSpread = (checkSpread + 1) % LOCAL_CHECK_FRAMES
+            due = frame + checkSpread
+            inst.checkAt = due
+        end
+        if hasUpdate or frame >= due then
+            inst.checkAt = frame + LOCAL_CHECK_FRAMES
+            if not instStillThere(inst) then
+                gone = gone or {}
+                gone[#gone + 1] = key
+            elseif hasUpdate then
+                for _, S in ipairs(inst.scripts) do
+                    local h = S.engineHandlers.onUpdate
+                    if h and not S.dead then
+                        localPerf.updates = localPerf.updates + 1
+                        callHandler(S, "onUpdate", h, dt)
+                    end
+                end
             end
         end
     end
-    for _, key in ipairs(gone) do RT.detachLocal(key) end
+    if gone then for _, key in ipairs(gone) do RT.detachLocal(key) end end
 end
 
 function RT.isLocalActive(obj) return state.localActive[rawget(obj, "_id")] ~= nil end
@@ -1476,6 +1563,7 @@ RT.localInstances = function() return state.localActive end
 
 ---------------------------------------------------------------- object activity
 function RT.queueActive(ref)
+    actors.invalidateNearby()
     if not state.ready or ref.deleted or ref.disabled or objects.isTomb(ref) then return end
     local w = objects.wrap(ref)
     local id = rawget(w, "_id")
@@ -1717,12 +1805,52 @@ function RT.onActivate(e)
     if blocked or not target:isValid() then return false end
 end
 
+---------------------------------------------------------------- perf counters (0.5.3, opt-in)
+-- Data Files/MWSE/config/omwcompat.json: { "perfLogSeconds": N } writes one line every N seconds
+-- (at least 10; 0, the default, is off) to omwcompat.log, never to MWSE.log:
+--   perf: <frames> frames, <ms> ms/frame omwcompat (worst <ms>); local scripts <n> (<checks>/s
+--   checks, <updates>/s onUpdate); timers <fired>/s (<skipped> skipped, <pending> pending);
+--   nearby rebuilds <b>/s (reused <r>/s, <v> refs/s); wraps <w>/s; swap scans <s>/s (<sv> refs/s);
+--   Lua heap <KB> KB (all MWSE mods, not just omwcompat)
+-- Each rate is per second of real time over the window.
+local perfEvery = 0
+local perfAt, perfFrames, perfT0, perfTotal0
+local function perfZero()
+    local op = objects.perf
+    for k in pairs(op) do op[k] = 0 end
+    localPerf.checks, localPerf.updates = 0, 0
+    timerPerf.fired, timerPerf.skippedInactive = 0, 0
+end
+local function maybeLogPerf()
+    local now = (RT._perfClock or clock)()
+    if not perfAt then perfAt, perfFrames, perfT0, perfTotal0 = now + perfEvery, timing.frame.frames, now, timing.frame.total; perfZero(); return end
+    if now < perfAt then return end
+    local secs = math.max(now - perfT0, 1e-6)
+    local frames = timing.frame.frames - perfFrames
+    local ms = frames > 0 and (timing.frame.total - perfTotal0) * 1000 / frames or 0
+    local nLocal = 0
+    for _ in pairs(state.localActive) do nLocal = nLocal + 1 end
+    local op = objects.perf
+    writeLib(string.format("[omwcompat %s] perf: %d frames, %.3f ms/frame omwcompat (worst %.2f ms since load); local scripts %d (%.0f checks/s, %.0f onUpdate/s); timers %.1f/s (%d skipped, %d pending); nearby rebuilds %.1f/s (reused %.1f/s, %.0f refs/s); wraps %.0f/s; swap scans %.1f/s (%.0f refs/s); Lua heap %.0f KB (all MWSE mods)",
+        RT.VERSION, frames, ms, timing.frame.max * 1000, nLocal, localPerf.checks / secs, localPerf.updates / secs,
+        timerPerf.fired / secs, timerPerf.skippedInactive, #timers, op.nearbyBuilds / secs, op.nearbyReuses / secs,
+        op.nearbyVisits / secs, op.wraps / secs, op.refScans / secs, op.refScanVisits / secs, collectgarbage("count")))
+    perfAt, perfFrames, perfT0, perfTotal0 = now + perfEvery, timing.frame.frames, now, timing.frame.total
+    perfZero()
+end
+function RT.setPerfLog(seconds)
+    seconds = tonumber(seconds) or 0
+    if seconds > 0 and seconds < 10 then seconds = 10 end
+    perfEvery = seconds
+    perfAt = nil
+end
+
 ---------------------------------------------------------------- frame
 local timingLogAt = nil
 local function maybeLogTiming()
     local every = timing.logEvery
     if not every or every <= 0 then return end
-    local now = clock()
+    local now = (RT._perfClock or clock)()
     if not timingLogAt then timingLogAt = now + every; timing.delta("log"); return end
     if now < timingLogAt then return end
     timingLogAt = now + every
@@ -1743,6 +1871,7 @@ function RT.onEnterFrame(e)
 end
 frameWork = function(e)
     state.frame = state.frame + 1
+    state.inFrame = true
     local nf = state.nextFrame
     if #nf > 0 then
         state.nextFrame = {}
@@ -1757,6 +1886,8 @@ frameWork = function(e)
     RT.updateLocals(dt)
     safecall("animation tick", actors.animTick)
     RT.playerHandlers("onFrame", e.delta or 0)   -- player scripts: every frame, also while paused
+    state.inFrame = false
+    if perfEvery > 0 then maybeLogPerf() end
 end
 
 ---------------------------------------------------------------- player script handlers (0.4.0)
@@ -1951,10 +2082,11 @@ local wired = false
 -- Data Files/MWSE/config/omwcompat.json (optional, never written by omwcompat):
 --   { "timing": true, "timingLogSeconds": 0 }
 function RT.loadTimingConfig()
-    local ok, cfg = pcall(mwse.loadConfig, "omwcompat", { timing = true, timingLogSeconds = 0 })
+    local ok, cfg = pcall(mwse.loadConfig, "omwcompat", { timing = true, timingLogSeconds = 0, perfLogSeconds = 0 })
     if not ok or type(cfg) ~= "table" then return end
     timing.setEnabled(cfg.timing ~= false)
     timing.logEvery = tonumber(cfg.timingLogSeconds) or 0
+    RT.setPerfLog(cfg.perfLogSeconds)
 end
 local function wire()
     if wired then return end

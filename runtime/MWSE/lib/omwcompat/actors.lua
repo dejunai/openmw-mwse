@@ -19,18 +19,23 @@ local objects, rt
 
 function M.init(runtime, objs) rt, objects = runtime, objs end
 
+-- 0.5.3: pcall with a shared getter instead of a new closure per call (these run for every
+-- actor a script looks at, for example each of nearby.actors on every check)
+local function getMobile(ref) return ref.mobile end
+local function getIsDead(mob) return mob.isDead end
 local function mobileOf(o)
     local ref = objects.refOf(o)
     if not ref then return nil, nil end
-    local ok, mob = pcall(function() return ref.mobile end)
+    local ok, mob = pcall(getMobile, ref)
     return ok and mob or nil, ref
 end
 M.mobileOf = mobileOf
 
+local function getBase(o) return o.baseObject end
 local function baseObject(ref)
     local o = ref and ref.object
     if not o then return nil end
-    local ok, b = pcall(function() return o.baseObject end)
+    local ok, b = pcall(getBase, o)
     return (ok and b) or o
 end
 
@@ -135,7 +140,7 @@ end
 function M.isDead(actor)
     local mob, ref = mobileOf(actor)
     if mob then
-        local ok, d = pcall(function() return mob.isDead end)
+        local ok, d = pcall(getIsDead, mob)
         if ok and d ~= nil then return d == true end
         local h = mob.health
         return h ~= nil and h.current <= 0
@@ -717,29 +722,61 @@ local NEARBY = {
     items = { "light", "miscItem", "weapon", "armor", "clothing", "book", "alchemy", "ingredient", "apparatus",
         "lockpick", "probe", "repairItem", "ammunition" },
 }
-local cache = { frame = -1, lists = {} }
-local function collect(kind)
-    local frame = rt._state.frame
-    if cache.frame ~= frame then cache.frame, cache.lists = frame, {} end
-    local l = cache.lists[kind]
-    if l then return l end
-    l = {}
-    local filter = {}
+-- 0.5.3: the lists are kept between frames. OpenMW scripts that read nearby.actors from a timer
+-- per creature (Wildlife Attacks NPCs Too: every creature every 3 s) used to make omwcompat walk
+-- every active cell and wrap every actor once for each frame a timer fired in, which in a busy
+-- exterior was 15-30 full rebuilds a second. A list is rebuilt when it is older than
+-- NEARBY_MAX_AGE seconds of simulation time (or NEARBY_MAX_FRAMES frames, for paused menus), or
+-- as soon as something can have changed it: a reference became active or inactive, or a script
+-- removed, enabled, disabled, created or moved an object (M.invalidateNearby). MWSE filters by
+-- type and skips deleted and disabled references inside cell:iterateReferences.
+local NEARBY_MAX_AGE, NEARBY_MAX_FRAMES = 0.25, 30
+M.NEARBY_MAX_AGE, M.NEARBY_MAX_FRAMES = NEARBY_MAX_AGE, NEARBY_MAX_FRAMES
+local cache = { lists = {}, frame = {}, sim = {}, gen = 0, builtGen = {} }
+local FILTERS = {}
+local function filterOf(kind)
+    local f = FILTERS[kind]
+    if f then return f end
+    f = {}
     for _, n in ipairs(NEARBY[kind]) do
         local ot = tes3.objectType[n]
-        if ot then filter[#filter + 1] = ot end
+        if ot then f[#f + 1] = ot end
     end
+    FILTERS[kind] = f
+    return f
+end
+function M.invalidateNearby() cache.gen = cache.gen + 1 end
+function M.resetNearby() cache = { lists = {}, frame = {}, sim = {}, gen = 0, builtGen = {} } end
+local function collect(kind)
+    local st = rt._state
+    local frame, sim = st.frame, st.simTime or 0
+    local l = cache.lists[kind]
+    local perf = objects.perf
+    if l and cache.builtGen[kind] == cache.gen and frame - cache.frame[kind] < NEARBY_MAX_FRAMES
+        and sim - cache.sim[kind] < NEARBY_MAX_AGE then
+        if cache.frame[kind] ~= frame then perf.nearbyReuses = perf.nearbyReuses + 1 end
+        return l
+    end
+    perf.nearbyBuilds = perf.nearbyBuilds + 1
+    l = {}
+    local filter = filterOf(kind)
     local seenPlayer = false
+    local player = tes3.player
+    local contentId, wrap, tombs = objects.contentId, objects.wrap, st.tombs or {}
     for _, cell in ipairs(tes3.getActiveCells() or {}) do
-        for ref in cell:iterateReferences(filter) do
-            if not ref.disabled and not ref.deleted and not objects.isTomb(ref) then
-                if ref == tes3.player then seenPlayer = true end
-                l[#l + 1] = objects.wrap(ref)
+        -- iterateDisabled = false: deleted and disabled references never reach Lua. An enabled
+        -- reference can only be a tombstone if it is a content reference (objects.isTomb).
+        for ref in cell:iterateReferences(filter, false) do
+            perf.nearbyVisits = perf.nearbyVisits + 1
+            local cid = contentId(ref)
+            if not (cid and tombs[cid]) then
+                if ref == player then seenPlayer = true end
+                l[#l + 1] = wrap(ref)
             end
         end
     end
-    if kind == "actors" and tes3.player and not seenPlayer then table.insert(l, 1, objects.wrap(tes3.player)) end
-    cache.lists[kind] = l
+    if kind == "actors" and player and not seenPlayer then table.insert(l, 1, wrap(player)) end
+    cache.lists[kind], cache.frame[kind], cache.sim[kind], cache.builtGen[kind] = l, frame, sim, cache.gen
     return l
 end
 M.collectNearby = collect

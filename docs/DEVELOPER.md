@@ -287,6 +287,38 @@ bin/omw2mwse scan path/to/mod --no-openmw             # scan without the catalog
   written by 0.5.1), so the load-time repair is what keeps them quiet, not the flag set at creation.
 - **Tests.** `tests/lua/test_review1205.lua` (new).
 
+## omwcompat 0.5.3: per-frame cost in busy exteriors
+
+Measured with the mock bench (Seyda Neen-like exterior: 120 actors, 2700 references, the five
+bundled conversions, 50 fps): 0.5.2 made about 114k reference property reads a second (each a
+sol2 call in MWSE) and allocated 747 KB/s; 0.5.3 makes about 22k and allocates 232 KB/s, with the
+same combat starts. A cell entry that swaps 80 lights read 4.6M reference properties in 0.5.2 and
+0.65M in 0.5.3.
+
+- **Nearby lists** (`actors.lua`). Kept between frames; rebuilt after `NEARBY_MAX_AGE` (0.25 s of
+  simulation time) or `NEARBY_MAX_FRAMES`, or at once after `actors.invalidateNearby()`, which
+  runs on referenceActivated / referenceDeactivated, `remove`, the `enabled` setter, object
+  creation and teleport (`objects.worldChanged`). `cell:iterateReferences(filter, false)` lets
+  MWSE skip deleted and disabled references. The returned table is shared: scripts must not
+  change it (OpenMW's list is read-only userdata, so ported scripts do not).
+- **Local scripts** (`runtime.lua`, `RT.updateLocals`). Instances with an onUpdate handler are
+  still checked every frame; the others every `RT.LOCAL_CHECK_FRAMES` (10) frames, spread over
+  the frames, and right before one of their timers fires (`localStillActive` in `tickTimers`).
+- **Timers.** `tickTimers` builds no lists when nothing is due, and runs timers through
+  `callHandler`, so timer-driven scripts show up in the timing line.
+- **getGlobalScript.** One object per lowercased id per session (cleared on load); no closures
+  per variable read. No Fires in Bad Weather reads it on every frame.
+- **Off-copy scans** (`objects.findLive` / `findTomb`). Filter by the record's object type and
+  test the position first.
+- **Smaller ones.** `objects.contentId` and persistent `refId` results are cached in weak tables;
+  `position` is cached per frame until something moves; util vectors use explicit constructors
+  and shared operator functions instead of closures.
+- **Perf line.** `{ "perfLogSeconds": N }` in `Data Files/MWSE/config/omwcompat.json` (0 = off, the
+  default; at least 10) writes one `perf:` line to omwcompat.log every N seconds. Counters:
+  `objects.perf`, `RT.localPerf`, `RT.timerPerf`.
+- **Tests.** `tests/lua/test_v053.lua` (new); the mock's `iterateReferences` honours
+  `iterateDisabled = false` like MWSE.
+
 ## Further reading
 
 - [RUNTIME.md](RUNTIME.md): how the emulation works, local scripts, object-lifecycle rules.

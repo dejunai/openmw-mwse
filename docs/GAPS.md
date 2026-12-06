@@ -64,7 +64,9 @@
     this, exactly as they do not survive a save/load in OpenMW.
   - `openmw.nearby` lists the references of `tes3.getActiveCells()`; `castRay` and
     `castRenderingRay` use `tes3.rayTest` (0.4.0); `findPath`, navmesh and the async ray
-    queries are not provided.
+    queries are not provided. Since 0.5.3 the lists are kept for up to 0.25 s and rebuilt
+    at once when omwcompat sees a change; a reference another MWSE mod disables can stay listed
+    for that long.
   - `I.AI`: Combat uses `mobile:startCombat`; Wander/Travel/Follow/Escort use `tes3.setAI*`;
     `removePackages` only removes Combat. `getActivePackage` reports Combat while `inCombat`,
     otherwise the aiPlanner package.

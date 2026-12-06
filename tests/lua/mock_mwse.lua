@@ -145,7 +145,9 @@ function M.install(opts)
     ------------------------------------------------------------ cells / refs
     local cellMT = {}
     cellMT.__index = cellMT
-    function cellMT:iterateReferences(filter)
+    -- like MWSE (TES3CellLua.cpp): deleted references are never returned; disabled ones only
+    -- when iterateDisabled is not false (the default is true)
+    function cellMT:iterateReferences(filter, iterateDisabled)
         local list = {}
         for _, r in ipairs(self._refs) do
             local ok = true
@@ -154,7 +156,7 @@ function M.install(opts)
                 ok = false
                 for _, f in ipairs(filter) do if r.object.objectType == f then ok = true end end
             end
-            if ok and not r._gone then list[#list + 1] = r end
+            if ok and not r._gone and not (iterateDisabled == false and r.disabled) then list[#list + 1] = r end
         end
         local i = 0
         return function() i = i + 1; return list[i] end
