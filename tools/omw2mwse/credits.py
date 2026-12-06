@@ -252,6 +252,12 @@ def _from_tes3(d: Path, found: dict, title_hint: str) -> None:
         if not info:
             continue
         author, desc = info["author"], info["description"]
+        # Installed copies we patched (TES3 author "dej (dejunai)", or a
+        # description that names the MWSE conversion) must not be read back
+        # as the original author on a second convert.
+        blob = f"{author} {desc}".lower()
+        if "dej (dejunai)" in blob or "mwse conversion by dej" in blob or "converted for mwse by dej" in blob:
+            continue
         if desc:
             tokens = _title_tokens(title_hint, d.name, found.get("title", ""))
             desc_tok = _title_tokens(desc)

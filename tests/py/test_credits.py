@@ -177,6 +177,17 @@ class ConvertWrites(unittest.TestCase):
             # Off original bytes unchanged
 
             self.assertEqual((root / "Off" / "Demo" / "OpenMW" / "Demo.omwaddon").read_bytes(), junk)
+            # A second convert without --author must not treat "dej (dejunai)"
+            # in the installed .esp as the original author.
+            with redirect_stderr(io.StringIO()):
+                convert(root, "normal", credits={
+                    "description": "Turns lanterns off by day and on at night.",
+                    "title": "Demo Lights",
+                })
+            meta2 = (root / "Demo-metadata.toml").read_text(encoding="utf-8")
+            self.assertNotIn('"dej"', meta2)
+            self.assertNotIn("by dej.", meta2)
+            self.assertIn(f'authors = ["{CONVERTER_CREDIT}"]', meta2)
 
 
 if __name__ == "__main__":
