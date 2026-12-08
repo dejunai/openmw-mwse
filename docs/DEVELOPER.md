@@ -377,6 +377,15 @@ Eight Nexus mods were surveyed on 2026-12-07 from their downloaded archives. Fiv
   each load). `build.lua_str` left a bare CR in a credits description, so a CRLF readme broke
   `main.lua` with "unfinished string" (Daedra Use Bound Equipment).
 - **Tests.** `tests/lua/test_v060.lua`, `tests/py/test_v060.py`.
+- **Suite bundle.** `scripts/build-suite-bundle.py` builds the mwsuite OpenMW Conversions Bundle
+  zip (the five 0.5.5 mods rebuilt, plus the eight Nexus mods; 13 in all): it checks the Nexus
+  `SHA256SUMS.txt`, packages each mod with its credits flags, merges the stages (two mods may not
+  ship different bytes for the same path), carries over the repaired LTLO textures from the
+  previous bundle build, and writes the bundle README and `fomod/info.xml`
+  (`scripts/suite_docs_060.py`). No per-mod manifest JSON goes in the zip; the runtime's own
+  `MWSE/lib/omwcompat/manifest.json` does. Originals shipped with CRLF stay byte-identical under
+  `Off/` and `omw/`. The `OMW2MWSE-REPORT.md` of a mod can list record ids in a different order
+  from run to run (a set iteration), so two builds differ in that line only.
 
 ## Further reading
 
