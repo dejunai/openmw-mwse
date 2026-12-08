@@ -582,6 +582,7 @@ class ModScan:
     typed_methods: dict[str, dict] = field(default_factory=dict)  # Cell:getAll / ?:getAll -> {status, count[, candidates]}
     guarded_requires: list[str] = field(default_factory=list)    # modules loaded with pcall(require, ...)
     api_catalog: dict | None = None                              # OpenMW API catalog used (api-audit), or None
+    menu_settings: dict[str, list[str]] = field(default_factory=dict)  # MENU script -> why not settings-only ([] = it is)
 
     def settings_coverage(self) -> tuple[int, int]:
         r = self.settings.get("renderers", {})
@@ -638,6 +639,7 @@ class ModScan:
             "unlisted": self.unlisted(),
             "apiCatalog": self.api_catalog,
             "unknownToOpenMW": self.unknown_to_openmw() if self.api_catalog else [],
+            "menuSettingsOnly": {p: not why for p, why in self.menu_settings.items()},
         }
 
 
@@ -760,6 +762,60 @@ def script_closures(scripts: list[ScriptEntry], files: list[FileScan]) -> dict[s
     for s in scripts:
         hit = _script_file(s, by_rel, by_name)
         out[s.path] = _closure([hit] if hit else [], file_by, by_rel)
+    return out
+
+
+# 0.6.0 (omwcompat): a MENU script that only registers settings is hosted through the settings
+# probe (omwcompat runs it once at modConfigReady, so its pages and groups reach the MCM). What
+# "only registers settings" means, for every Lua file the MENU script loads (itself and its local
+# require()s): it requires no openmw module outside MENU_SETTINGS_MODULES, uses nothing of
+# openmw.interfaces but I.Settings and nothing of openmw.core but l10n / API_REVISION, returns no
+# engine or event handlers, and at least one of the files calls I.Settings.registerPage or
+# registerGroup. Anything else a MENU script does (openmw.menu, ui, input, menu handlers) is still
+# not hosted, so that script keeps blocking the mod.
+MENU_SETTINGS_MODULES = ("openmw.interfaces", "openmw.storage", "openmw.async", "openmw.util", "openmw.core",
+                         "openmw_aux.util")
+MENU_SETTINGS_CORE = ("openmw.core.l10n", "openmw.core.API_REVISION")
+MENU_SETTINGS_REGISTER = ("openmw.interfaces.Settings.registerPage", "openmw.interfaces.Settings.registerGroup")
+
+
+def _is_openmw(name: str) -> bool:
+    return name == "openmw" or name.startswith("openmw.") or name.startswith("openmw_aux.")
+
+
+def menu_settings_reasons(scripts: list[ScriptEntry], files: list[FileScan]) -> dict[str, list[str]]:
+    """MENU script path -> why it is not a settings-only MENU script ([] when it is one)."""
+    closures = script_closures([s for s in scripts if "MENU" in s.flags], files)
+    file_by = {f.path: f for f in files}
+    out: dict[str, list[str]] = {}
+    for path, loaded in closures.items():
+        why: list[str] = []
+        registers = False
+        if not loaded:
+            why.append("script file not found")
+        for rel in sorted(loaded):
+            f = file_by.get(rel)
+            if f is None:
+                continue
+            for mod in sorted(set(f.requires.values())):
+                if _is_openmw(mod) and mod not in MENU_SETTINGS_MODULES:
+                    why.append(f"{rel} requires {mod}")
+            for sym in sorted(f.uses):
+                if not _is_openmw(sym):
+                    continue
+                if sym in MENU_SETTINGS_REGISTER:
+                    registers = True
+                if sym.startswith("openmw.interfaces.") and not sym.startswith("openmw.interfaces.Settings."):
+                    why.append(f"{rel} uses {sym}")
+                elif sym.startswith("openmw.core.") and sym not in MENU_SETTINGS_CORE:
+                    why.append(f"{rel} uses {sym}")
+            if f.engine_handlers:
+                why.append(f"{rel} returns {len(f.engine_handlers)} engine handler(s)")
+            if f.event_handlers:
+                why.append(f"{rel} returns {len(f.event_handlers)} event handler(s)")
+        if loaded and not registers:
+            why.append("registers no settings page or group")
+        out[path] = why
     return out
 
 
@@ -943,10 +999,21 @@ def scan_mod(root: Path, manifest: dict | None = None, name: str | None = None, 
     for k, e in sorted(typed.items()):
         if e["status"] == "unsupported":
             blockers.append(f"unsupported method {k} ({e['count']}x)")
+    menu_settings = menu_settings_reasons(scripts, files) if "MENU" in flags else {}
+    if menu_settings and all(not why for why in menu_settings.values()):
+        flags["MENU"] = manifest.get("menuSettingsOnly", {}).get("status", "partial")
     for fl, st in sorted(flags.items()):
         if st == "unsupported":
             hosted = ", ".join(sorted(k for k, v in manifest["scriptFlags"].items() if v != "unsupported"))
-            blockers.append(f"script flag {fl} not hosted (hosted: {hosted})")
+            msg = f"script flag {fl} not hosted (hosted: {hosted}"
+            if fl == "MENU" and menu_settings:
+                msg += "; a MENU script that only registers settings is hosted through the settings probe"
+            blockers.append(msg + ")")
+            if fl == "MENU":
+                for path, why in sorted(menu_settings.items()):
+                    if why:
+                        blockers.append(f"MENU script {path} does more than register settings: " + "; ".join(why[:6])
+                                        + (f"; ... and {len(why) - 6} more" if len(why) > 6 else ""))
     if scripts:
         blockers.extend(scope_blockers(counted, file_scopes(scripts, files), manifest))
     if files and not scripts:
@@ -956,6 +1023,12 @@ def scan_mod(root: Path, manifest: dict | None = None, name: str | None = None, 
             warnings.append(f"declared script {s.path} not found")
     for m in guarded:
         warnings.append(f"{m} is loaded with pcall(require, ...): the mod checks whether it exists")
+    # 0.6.0: event handlers named after events OpenMW's engine sends (manifest engineEvents). Died is
+    # emulated (partial, see partialApis); the others never fire under omwcompat (a warning: a mod may
+    # also send an event of that name itself).
+    for ev in events:
+        if manifest.get("engineEvents", {}).get(ev) == "unsupported":
+            warnings.append(f"engine event {ev} is not sent by omwcompat: its event handler never runs")
     cat_info = None
     if catalog is not None:
         cat_info = catalog.info()
@@ -1019,7 +1092,7 @@ def scan_mod(root: Path, manifest: dict | None = None, name: str | None = None, 
     if opt:
         blockers.insert(0, f"{opt['code']}: {opt['message']}")
     # An author opt-out never reports where anything is in the mod's files (no file/line).
-    partial = [] if opt else partial_api_uses(counted, symbols, handlers, methods, flags, renderers, manifest)
+    partial = [] if opt else partial_api_uses(counted, symbols, handlers, methods, flags, renderers, manifest, events)
     if not opt:
         for k, e in sorted(typed.items()):
             if e["status"] == "partial":
@@ -1030,13 +1103,14 @@ def scan_mod(root: Path, manifest: dict | None = None, name: str | None = None, 
     partial.extend(pattern_partials(found))
     return ModScan(name or root.name, str(root), scripts, files, symbols, handlers, events, methods, flags,
                    unsup_mods, meshes, blockers, warnings, settings_info, hard, opt, partial, found, guards,
-                   typed, guarded, cat_info)
+                   typed, guarded, cat_info, menu_settings)
 
 
 # notes for partial typed methods (by method name)
 TYPED_NOTES = {
     "getAll": "Cell:getAll lists the cell's MWSE references (any script kind; OpenMW allows it in global scripts "
-              "only); Inventory:getAll is not supported, so a call on an inventory fails",
+              "only); Inventory:getAll gives one GameObject per record in the inventory (stacks of the same record "
+              "with different condition, charge or soul are one object)",
     "createRecordDraft": "Light (or any type) with a template only; models longer than 31 characters need a "
                          "packager mesh alias (R4)",
 }
@@ -1249,12 +1323,12 @@ def _uses(counted: list, attr: str, key: str) -> list[dict]:
 
 
 def partial_api_uses(counted: list, symbols: dict, handlers: dict, methods: dict, flags: dict,
-                     renderers: dict, manifest: dict) -> list[dict]:
+                     renderers: dict, manifest: dict, events: list | None = None) -> list[dict]:
     """Every API the mod uses whose omwcompat status is `partial`, for `partialApis` in the JSON.
 
     Each entry: {"api", "kind" (symbol|method|engineHandler|scriptFlag|settingsRenderer; pattern
     entries are added by pattern_partials),
-    "count", "uses": [{"file", "line"}], "missing"}. `uses` lists at most MAX_PARTIAL_USES
+    "count", "uses": [{"file", "line"}], "missing"}; kind engineEvent (0.6.0) for an emulated engine event. `uses` lists at most MAX_PARTIAL_USES
     distinct (file, line) pairs; `file` is a package-relative path with forward slashes. Kinds whose
     position the scanner does not track (handlers, flags, renderers) have `uses: []`.
     Purely informational: a `partial` API never changes the verdict."""
@@ -1280,6 +1354,10 @@ def partial_api_uses(counted: list, symbols: dict, handlers: dict, methods: dict
             note = manifest.get("notes", {}).get("local scripts") if fl not in ("GLOBAL", "PLAYER", "MENU") else None
             out.append({"api": "scriptFlag:" + fl, "kind": "scriptFlag", "count": 1, "uses": [],
                         "missing": note or partial_note("scriptFlag:" + fl, manifest)})
+    for ev in sorted(set(events or [])):
+        if manifest.get("engineEvents", {}).get(ev) == "partial":
+            out.append({"api": "engineEvent:" + ev, "kind": "engineEvent", "count": 1, "uses": [],
+                        "missing": manifest.get("notes", {}).get(ev) or GENERIC_PARTIAL})
     for r, e in sorted(renderers.items()):
         if e["status"] == "partial":
             out.append({"api": "settingsRenderer:" + r, "kind": "settingsRenderer", "count": e["count"], "uses": [],

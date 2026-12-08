@@ -1,7 +1,7 @@
 # omwcompat runtime
 
 omwcompat is an MWSE Lua library at `Data Files/MWSE/lib/omwcompat.lua` plus `omwcompat/`.
-It runs OpenMW GLOBAL, object-attached, CUSTOM and PLAYER scripts unmodified. Version 0.5.5.
+It runs OpenMW GLOBAL, object-attached, CUSTOM and PLAYER scripts unmodified. Version 0.6.0.
 
 ## Layout
 
@@ -365,6 +365,31 @@ value is a flat table of numbers and/or booleans (ThievesPickpocket's `tpMultiNu
 `tpMultiSelect`) gets one MCM control per key: sliders using the renderer argument's per-key
 `min`/`max`/`integer`, on/off buttons for booleans, labels from `aliases`. Changing one key writes
 the whole table back. Other custom renderers keep the fallback control and its warning.
+
+**0.6.0 settings-only MENU scripts.** The converter now also sets `probeSettings` when a MENU
+script only registers settings (a page alone is enough), so its page and groups reach the MCM
+even when the mod declares no groups elsewhere. A MENU script that does more (other `openmw.*`
+modules, handlers, `openmw.menu`, `ui`) is still blocked by the scanner; see GAPS.md.
+
+## Nexus survey API (0.6.0)
+
+Added for the eight Nexus mods surveyed on 2026-12-07 (see GAPS.md for the full mapping):
+
+- `types.Actor.getCurrentSpeed(a)` is the length of `mobile.velocity` while the mobile has a
+  movement flag set (`isMovingForward/Back/Left/Right`, jumping, falling, swimming, flying),
+  else 0. `getEncumbrance(a)` / `getCapacity(a)` are `mobile.encumbrance.current` / `.base`.
+- `types.Lockable.getTrapSpell(o)` / `setTrapSpell(o, spell|id|nil)` use `tes3.getTrap` /
+  `tes3.setTrap` and mark the reference modified. An unknown spell id raises.
+- `I.Crimes` (version 2, global scripts only) and the built-in global event `CommitCrime` map
+  `commitCrime(player, {type, victim, faction, arg, victimAware})` to `tes3.triggerCrime`, and
+  return `{ wasCrimeSeen = <bool> }`. `types.Player.OFFENSE_TYPE` has OpenMW 0.49 values.
+- Engine event `Died`: on MWSE `death`, sent to the local scripts hosted on the actor that died.
+- Records: `servicesOffered` (NPC and creature, from `aiConfig`), NPC `class` / `race`,
+  `isRespawning`, creature `type` (`types.Creature.TYPE`), Book `isScroll`, and
+  `types.LevelledCreature.record(s)` with `creatures {id, level}`, `chanceNone` and
+  `calculateFromAllLevels`. Ammunition is a `types.Weapon`.
+- Writing an AI stat's `base` (`stats.ai.alarm(a).base = v`) is now stored per actor in the
+  reference's data, so the same write after every load sets the same value instead of stacking.
 
 ## Animations (0.4.2 stubs, 0.5.0 mapping)
 

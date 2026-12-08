@@ -13,7 +13,7 @@ local timing = require("omwcompat.timing")
 local guards = require("omwcompat.guards")
 local player = require("omwcompat.player")
 
-local RT = { VERSION = "0.5.5", API_REVISION = 70, PROBE_API_REVISION = 100 }
+local RT = { VERSION = "0.6.0", API_REVISION = 70, PROBE_API_REVISION = 100 }
 local LOCAL_FLAG_NAMES
 objects.init(RT)
 settings.init(RT)
@@ -407,9 +407,14 @@ local function deliverEvents()
                 if h then handlers[#handlers + 1] = { S, h } end
             end
         end
+        local stopped = false
         for i = #handlers, 1, -1 do
             local ok, r = safecall(handlers[i][1].path .. " event " .. ev.name, handlers[i][2], ev.data)
-            if ok and r == false then break end
+            if ok and r == false then stopped = true; break end
+        end
+        -- 0.6.0: built-in global events (OpenMW's own global scripts handle them after the mods')
+        if ev.name == "CommitCrime" and not stopped and type(ev.data) == "table" then
+            safecall("built-in event CommitCrime", RT.crimesInterface.commitCrime, ev.data.player, ev.data)
         end
     end
 end
@@ -916,11 +921,13 @@ function RT.makeInterfaces(m, S)
         end,
     }
     local Settings = settings.interface(m, S)
+    local Crimes = (not S.isLocal) and RT.crimesInterface or nil   -- OpenMW: a global-script interface
     local AI = S.isActor and actors.aiInterface(function() return S.self end) or nil
     local AnimationController = S.isActor and actors.animationControllerInterface(m.name, function() return S.self end, S) or nil
     return setmetatable({}, {
         __index = function(_, k)
             if k == "Activation" then return Activation end
+            if k == "Crimes" and Crimes then return Crimes end
             if k == "AI" and AI then return AI end
             if k == "AnimationController" and AnimationController then return AnimationController end
             if k == "Settings" then return Settings end
@@ -931,6 +938,48 @@ function RT.makeInterfaces(m, S)
         __newindex = function() error("interfaces are read-only", 2) end,
     })
 end
+
+-- 0.6.0: I.Crimes (global scripts). commitCrime(player, options) -> tes3.triggerCrime.
+-- options (OpenMW 0.49): type (types.Player.OFFENSE_TYPE, required), victim (an actor, optional),
+-- faction (faction id, optional; the victim when no actor is given), arg (theft: the value of what
+-- was stolen; the engine applies fCrimeStealing in both games), victimAware (not mapped: MWSE has no
+-- such switch, the normal detection decides). Returns { wasCrimeSeen = bool }. The built-in global
+-- event CommitCrime { player, type, victim, faction, arg, victimAware } calls it, as in OpenMW.
+-- OFFENSE_TYPE -> tes3.crimeType: Theft -> theft, Assault -> attack, Murder -> killing,
+-- Trespassing and SleepingInOwnedBed -> trespass, Pickpocket -> pickpocket.
+local CRIME_OF_OFFENSE = { [0] = "theft", [1] = "attack", [2] = "killing", [3] = "trespass", [4] = "trespass", [5] = "pickpocket" }
+local CRIME_DEFAULT = { theft = 5, attack = 1, killing = 2, pickpocket = 4, trespass = 6, werewolf = 7 }
+RT.CRIME_OF_OFFENSE = CRIME_OF_OFFENSE
+RT.crimesInterface = {
+    version = 2,
+    commitCrime = function(plr, options)
+        local ref = plr and objects.refOf(plr)
+        if not ref or ref ~= tes3.player then error("I.Crimes.commitCrime requires a player game object", 2) end
+        options = options or {}
+        if type(options) ~= "table" then error("I.Crimes.commitCrime: options must be a table", 2) end
+        if options.faction ~= nil and type(options.faction) ~= "string" then error("I.Crimes.commitCrime: faction must be a string", 2) end
+        if options.arg ~= nil and type(options.arg) ~= "number" then error("I.Crimes.commitCrime: arg must be a number", 2) end
+        if options.victimAware ~= nil and type(options.victimAware) ~= "boolean" then error("I.Crimes.commitCrime: victimAware must be a boolean", 2) end
+        local name = CRIME_OF_OFFENSE[options.type]
+        if not name then error("I.Crimes.commitCrime: unknown crime type " .. tostring(options.type), 2) end
+        local p = { type = (tes3.crimeType and tes3.crimeType[name]) or CRIME_DEFAULT[name] }
+        if options.victim ~= nil then
+            local vref = type(options.victim) == "table" and objects.refOf(options.victim)
+            if not vref or not vref.object or vref.object.objectType ~= tes3.objectType.npc then
+                error("I.Crimes.commitCrime: victim must be an NPC or nil", 2)
+            end
+            p.victim = vref.mobile or vref.object
+        elseif options.faction and options.faction ~= "" then
+            local f = tes3.getFaction and tes3.getFaction(options.faction)
+            if f then p.victim = f else RT.warnOnce("crime faction " .. options.faction, "I.Crimes.commitCrime: unknown faction %s; crime has no victim", options.faction) end
+        end
+        if name == "theft" then p.value = options.arg or 0 end
+        if options.victimAware == true then RT.warnOnce("crimes victimAware", "I.Crimes.commitCrime: victimAware is not mapped (MWSE detection decides)") end
+        local ok, seen = pcall(tes3.triggerCrime, p)
+        if not ok then error("I.Crimes.commitCrime: " .. tostring(seen), 2) end
+        return { wasCrimeSeen = seen == true }
+    end,
+}
 
 ---------------------------------------------------------------- script host
 local SAFE_GLOBALS = {
@@ -2145,6 +2194,17 @@ local function wire()
     event.register(tes3.event.keyDown, function(e) RT.onKey(e, "onKeyPress") end)
     event.register(tes3.event.keyUp, function(e) RT.onKey(e, "onKeyRelease") end)
     event.register(tes3.event.journal, RT.onJournal)
+    if tes3.event.death then event.register(tes3.event.death, RT.onDeath) end
+end
+
+-- 0.6.0: the engine event Died (OpenMW sends it to a dead actor's local scripts) from MWSE's death
+-- event; delivered next frame like any local event. Only actors with a hosted local script get it.
+function RT.onDeath(e)
+    local ref = e and e.reference
+    if not ref then return end
+    local w = objects.wrap(ref)
+    local key = w and rawget(w, "_id")
+    if key and state.localActive[key] then RT.sendLocalEvent(w, "Died", nil) end
 end
 
 -- spec = { mod = "Name", root = "Data Files/MWSE/mods/mwsuite/openmw/Name/omw/", scripts = {{flags={"GLOBAL"}, path="scripts/x.lua"}},

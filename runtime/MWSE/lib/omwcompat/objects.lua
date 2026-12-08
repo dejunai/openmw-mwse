@@ -249,7 +249,7 @@ local function objType(name, ot, isItem)
     T.record = function(x)
         if type(x) == "table" and getmetatable(x) == OBJ then x = x.recordId end
         local o = x and tes3.getObject(x)
-        if not o or (ot and o.objectType ~= ot) then return nil end
+        if not o or (ot and o.objectType ~= ot and not (T._alsoOt and o.objectType == T._alsoOt)) then return nil end
         return M.recordOf(o)
     end
     T.records = setmetatable({}, {
@@ -292,6 +292,18 @@ function M.initTypes()
     objType("Lockpick", o.lockpick, true)
     objType("Probe", o.probe, true)
     objType("Repair", o.repairItem, true)
+    -- 0.6.0: OpenMW's Weapon type covers ammunition (arrows, bolts); MWSE gives those their own type
+    if o.ammunition then
+        types.Weapon._alsoOt = o.ammunition
+        TYPE_BY_OT[o.ammunition] = types.Weapon
+    end
+    -- 0.6.0: levelled creature lists (records only; there are no levelled-creature objects in the world)
+    -- Mods walk them with ipairs, which does not see __index under LuaJIT, and the lists never
+    -- change while the game runs, so the records are also stored in the table itself.
+    if o.leveledCreature then
+        local LC = objType("LevelledCreature", o.leveledCreature)
+        for i, r in ipairs(M.recordList(LC)) do rawset(LC.records, i, r) end
+    end
     types.Player = setmetatable({ _name = "Player", baseType = types.NPC }, { __index = types.NPC })
     types.Player.objectIsInstance = function(x) return getmetatable(x) == OBJ and x.type == types.Player end
     local function inventory(actor) return M.inventory(actor) end
@@ -317,6 +329,8 @@ function M.initTypes()
         RGauntlet = 7, Shield = 8, LBracer = 9, RBracer = 10 }
     types.Clothing.TYPE = { Pants = 0, Shoes = 1, Shirt = 2, Belt = 3, Robe = 4, RGlove = 5, LGlove = 6, Skirt = 7,
         Ring = 8, Amulet = 9 }
+    -- 0.6.0: Creature.TYPE (record.type of a creature), the ESM / tes3.creatureType values
+    types.Creature.TYPE = { Creatures = 0, Daedra = 1, Undead = 2, Humanoid = 3 }
 end
 
 ---------------------------------------------------------------- Lockable (containers, doors)
@@ -343,6 +357,32 @@ function M.initLockable(L)
         local ok, k = pcall(function() return ref.lockNode and ref.lockNode.key end)
         return ok and k and M.recordOf(k) or nil
     end
+    -- 0.6.0: getTrapSpell(o) -> the trap's spell record (tes3.getTrap) or nil;
+    -- setTrapSpell(o, spell) with a spell id, a spell record or nil (removes the trap) -> tes3.setTrap.
+    -- OpenMW allows setTrapSpell in global scripts (and on self); omwcompat does not check the scope.
+    L.getTrapSpell = function(o)
+        local ref = lref(o, "getTrapSpell")
+        local ok, sp = pcall(function()
+            if tes3.getTrap then return tes3.getTrap({ reference = ref }) end
+            return ref.lockNode and ref.lockNode.trap
+        end)
+        return ok and sp and M.recordOf(sp) or nil
+    end
+    L.setTrapSpell = function(o, spell)
+        local ref = lref(o, "setTrapSpell")
+        local id = spell
+        if type(spell) == "table" then id = spell.id end
+        if id ~= nil and type(id) ~= "string" then error("types.Lockable.setTrapSpell: spell must be a spell id, a spell record or nil", 2) end
+        local sp = nil
+        if id ~= nil then
+            sp = tes3.getObject(id)
+            if not sp or (tes3.objectType.spell and sp.objectType ~= tes3.objectType.spell) then
+                error("types.Lockable.setTrapSpell: unknown spell '" .. id .. "'", 2)
+            end
+        end
+        tes3.setTrap({ reference = ref, spell = sp })
+        ref.modified = true
+    end
 end
 
 local recordCache = {}
@@ -364,6 +404,34 @@ local function modelPath(mesh)
     return "meshes/" .. mesh:lower():gsub("\\", "/")
 end
 M.modelPath = modelPath
+
+-- 0.6.0: servicesOffered of an NPC or creature record (read from its aiConfig)
+local SERVICE_FLAGS = {
+    Weapon = "bartersWeapons", Armor = "bartersArmor", Clothing = "bartersClothing", Books = "bartersBooks",
+    Ingredients = "bartersIngredients", Picks = "bartersLockpicks", Probes = "bartersProbes", Lights = "bartersLights",
+    Apparatus = "bartersApparatus", RepairItems = "bartersRepairTools", Misc = "bartersMiscItems",
+    Potions = "bartersAlchemy", MagicItems = "bartersEnchantedItems",
+    Spells = "offersSpells", Spellmaking = "offersSpellmaking", Enchanting = "offersEnchanting",
+    Training = "offersTraining", Repair = "offersRepairs",
+}
+M.SERVICE_FLAGS = SERVICE_FLAGS
+function M.servicesOf(o)
+    local cfg = o.aiConfig
+    local out = {}
+    local barter = false
+    for key, flag in pairs(SERVICE_FLAGS) do
+        local ok, v = pcall(function() return cfg and cfg[flag] end)
+        out[key] = ok and v == true or false
+        if out[key] and flag:find("^barters") then barter = true end
+    end
+    out.Barter = barter
+    local ok, dests = pcall(function() return cfg and cfg.travelDestinations end)
+    local travel = false
+    if ok and type(dests) == "table" then travel = next(dests) ~= nil end
+    if ok and type(dests) == "userdata" then local ok2, n = pcall(function() return #dests end); travel = ok2 and n > 0 end
+    out.Travel = travel
+    return out
+end
 
 local REC = { __omwtype = "Record" }
 local recFields = {
@@ -400,7 +468,51 @@ local recFields = {
         local ot = tes3.objectType
         if o.objectType == ot.weapon or o.objectType == ot.ammunition then return o.type end
         if o.objectType == ot.armor or o.objectType == ot.clothing then return o.slot end
+        if o.objectType == ot.creature then return o.type end   -- Creature.TYPE (0.6.0)
         return nil
+    end,
+    -- 0.6.0: NPC / creature records. servicesOffered has OpenMW's keys (0.49, types/actor.cpp):
+    -- the aiConfig service flags, Barter (any item type), Travel (has travel destinations).
+    servicesOffered = function(o)
+        local ot = tes3.objectType
+        if o.objectType ~= ot.npc and o.objectType ~= ot.creature then return nil end
+        return M.servicesOf(o)
+    end,
+    class = function(o)
+        if o.objectType ~= tes3.objectType.npc then return nil end
+        return o.class and lowerId(o.class) or nil
+    end,
+    race = function(o)
+        if o.objectType ~= tes3.objectType.npc then return nil end
+        return o.race and lowerId(o.race) or nil
+    end,
+    isRespawning = function(o)
+        local ot = tes3.objectType
+        if o.objectType ~= ot.npc and o.objectType ~= ot.creature then return nil end
+        return o.isRespawn == true or o.respawns == true
+    end,
+    -- 0.6.0: Book records
+    isScroll = function(o)
+        if o.objectType ~= tes3.objectType.book then return nil end
+        return o.type == 1   -- tes3.bookType.scroll
+    end,
+    -- 0.6.0: LevelledCreature records: creatures = { { id, level }, ... }, chanceNone, calculateFromAllLevels
+    creatures = function(o)
+        if not tes3.objectType.leveledCreature or o.objectType ~= tes3.objectType.leveledCreature then return nil end
+        local out = {}
+        for _, node in ipairs(o.list or {}) do
+            local obj = node.object
+            if obj then out[#out + 1] = { id = lowerId(obj), level = node.levelRequired or node.level or 1 } end
+        end
+        return out
+    end,
+    chanceNone = function(o)
+        if not tes3.objectType.leveledCreature or o.objectType ~= tes3.objectType.leveledCreature then return nil end
+        return o.chanceForNothing
+    end,
+    calculateFromAllLevels = function(o)
+        if not tes3.objectType.leveledCreature or o.objectType ~= tes3.objectType.leveledCreature then return nil end
+        return o.calculateFromAllLevels == true
     end,
     enchant = function(o) return o.enchantment and lowerId(o.enchantment) or nil end,
 }

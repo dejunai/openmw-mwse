@@ -27,7 +27,7 @@ for the mod you are about to convert is also a good idea. There is no
 - To run the converter yourself: **Python 3.9+**, from a checkout of this repo,
   via `bin/omw2mwse` (or `py -3 bin/omw2mwse` on Windows).
 
-Current versions are omw2mwse 0.3.2 and omwcompat 0.5.5.
+Current versions are omw2mwse 0.3.2 and omwcompat 0.6.0.
 
 ## 2. If you use tidy (morrowind-conflict-tools)
 
@@ -82,9 +82,9 @@ and is a reasonable first look.
 This library does not spam MWSE.log. After load, MWSE.log should only show
 initialization lines:
 
-- `[omwcompat 0.5.5] loaded`
-- `[omwcompat 0.5.5] library log: Data Files/MWSE/logs/omwcompat.log`
-- `[omwcompat 0.5.5] registered <Mod> (N script(s)).` once per converted mod
+- `[omwcompat 0.6.0] loaded`
+- `[omwcompat 0.6.0] library log: Data Files/MWSE/logs/omwcompat.log`
+- `[omwcompat 0.6.0] registered <Mod> (N script(s)).` once per converted mod
   (a short support notice may follow on the same line)
 
 If the library log cannot be opened, one MWSE.log line says
@@ -102,7 +102,7 @@ than 0.3.2 still writes its BUILT_FOR line to MWSE.log until you re-convert.
 
 These library-log lines can show up once and then go quiet. That is expected:
 
-- `[omwcompat 0.5.5] SomeMod was built for omwcompat 0.4.0 (loaded 0.5.5)` -
+- `[omwcompat 0.6.0] SomeMod was built for omwcompat 0.4.0 (loaded 0.6.0)` -
   the deployed runtime is a different version than the one bundled at convert
   time. Newer runtimes still run older conversions.
 - `... does nothing (...): omwcompat ... maps only simple vanilla-group calls ...` -

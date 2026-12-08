@@ -53,7 +53,8 @@
 
 - Hosted script kinds: GLOBAL; object-attached NPC, CREATURE, ACTOR, CONTAINER, DOOR, LIGHT,
   ACTIVATOR (0.3.0); CUSTOM and PLAYER (0.4.0). MENU scripts only run in the settings probe
-  (0.4.1: their settings reach the MCM; menu handlers are not run). LOAD and ITEM scripts are
+  (0.4.1: their settings reach the MCM; menu handlers are not run; 0.6.0: the scanner accepts a
+  MENU script that only registers settings). LOAD and ITEM scripts are
   skipped with a warning. `animation` and `I.AnimationController` map simple calls on vanilla
   groups to `tes3.playAnimation` / `animationData` (0.5.0; see RUNTIME.md); custom groups, custom
   keys, speed, VFX and text keys other than start/stop are quiet no-ops (one log line per mod). `camera`, `postprocessing`, `menu`, `content` and `debug` are not
@@ -97,6 +98,28 @@ because many mods have their own setting with that name.
   one runs the stopped script's function). Changes it already made to the world (objects,
   equipment, globals) are not undone. Engine-side effects it started (a looping sound, an AI
   package) keep going until something stops them.
+
+### New in 0.6.0: Nexus survey API
+
+Eight Nexus mods (archives downloaded 2026-12-07) were blocked by the scanner or needed API the
+scanner does not see. They now scan ready. The mock runs are not the game: confirm in game.
+
+| API | Status | MWSE mapping and differences |
+| --- | --- | --- |
+| MENU script that only registers settings | partial | Hosted through the settings probe at `modConfigReady`: pages and groups reach the MCM, storage sections work. Allowed: `openmw.interfaces` (Settings only), `storage`, `async`, `util`, `core.l10n` / `API_REVISION`, `openmw_aux.util`, and the mod's own modules. A MENU script that returns handlers, uses other modules or registers nothing still blocks (`MENU script X does more than register settings: ...`). `--json` lists each script under `menuSettingsOnly`. |
+| `types.Actor.getCurrentSpeed` | partial | `mobile.velocity` length while a movement flag is set, else 0. An approximation, not the engine's own speed value. |
+| `types.Actor.getEncumbrance` / `getCapacity` | partial | `mobile.encumbrance.current` / `.base`. |
+| `types.Lockable.setTrapSpell` / `getTrapSpell` | partial | `tes3.setTrap` / `tes3.getTrap`; `nil` removes the trap. Accepts an id or a spell record; an unknown id raises. The OpenMW global-only scope is not checked. |
+| `I.Crimes.commitCrime`, event `CommitCrime` | partial | `tes3.triggerCrime`. Theft -> theft (`value = arg`), Assault -> attack, Murder -> killing, Trespassing and SleepingInOwnedBed -> trespass, Pickpocket -> pickpocket. `victim` must be an NPC; with none, `faction` is looked up with `tes3.getFaction`. Returns `{ wasCrimeSeen }` from MWSE's detection. `victimAware` is not mapped (one warning). Global scripts only, as in OpenMW. |
+| `types.Player.OFFENSE_TYPE`, `types.Creature.TYPE` | full | OpenMW 0.49 values. |
+| engine event `Died` | partial | MWSE `death`, sent only to actors with a hosted local script. Other engine events a mod handles (`UiModeChanged`, `Hit`) are scan warnings: omwcompat never sends them. |
+| record `servicesOffered`, `class`, `race`, `isRespawning`, `type`, `isScroll` | partial | From `aiConfig` (`barters*`, `offers*`, travel destinations), the NPC's class/race ids, `respawns`, `tes3.creatureType`, book type. |
+| `types.LevelledCreature.record(s)` | partial | Leveled creature lists: `creatures {id, level}`, `chanceNone`, `calculateFromAllLevels`. |
+| AI stat `base` writes | partial | Now kept per actor in `ref.data`; a repeated write no longer stacks. The shared record is still never changed. |
+
+Records lists (`T.records`) are proxies, and LuaJIT's `ipairs` ignores `__index`, so a mod that
+`ipairs` over another type's `records` may see an empty list. `LevelledCreature.records` is a
+plain filled table for this reason; the others are unchanged.
 
 ### New in 0.4.0: what each API maps to
 

@@ -359,6 +359,25 @@ gaining Generated light records. Findings, from the mock and the Dec 6 captures:
   cycle, lost marker, lost LTLO save data, leaving the cell) and `tests/lua/test_v055_records.lua`
   (a forgetful mod).
 
+## omwcompat 0.6.0: Nexus survey
+
+Eight Nexus mods were surveyed on 2026-12-07 from their downloaded archives. Five were blocked:
+
+- **Settings-only MENU scripts.** `scan.menu_settings_reasons` checks each MENU script (and the
+  mod's own modules it requires) for settings registration plus storage only; if every MENU
+  script passes, `flags["MENU"]` becomes `menuSettingsOnly.status` (`partial`) from the
+  manifest. `build` then sets `probeSettings`. The blocker otherwise names the reason per script.
+- **New API**: `getCurrentSpeed`, `getEncumbrance`, `getCapacity` (actors.lua),
+  `Lockable.setTrapSpell/getTrapSpell`, `servicesOffered` and the other record fields,
+  `LevelledCreature`, ammunition as Weapon (objects.lua), `I.Crimes` and `CommitCrime`, engine
+  event `Died` (runtime.lua), `OFFENSE_TYPE`, `Creature.TYPE`.
+- **Scanner.** The manifest's `engineEvents` marks `Died` partial and `UiModeChanged` / `Hit`
+  unsupported (a warning: the handler never runs).
+- **Fixes found on the way.** Repeated AI `base` writes stacked (Alarmed Morrowind's 100 grew
+  each load). `build.lua_str` left a bare CR in a credits description, so a CRLF readme broke
+  `main.lua` with "unfinished string" (Daedra Use Bound Equipment).
+- **Tests.** `tests/lua/test_v060.lua`, `tests/py/test_v060.py`.
+
 ## Further reading
 
 - [RUNTIME.md](RUNTIME.md): how the emulation works, local scripts, object-lifecycle rules.

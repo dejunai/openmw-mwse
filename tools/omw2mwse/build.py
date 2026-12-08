@@ -63,7 +63,11 @@ def mesh_alias(slug: str, normalized: str) -> str:
 
 
 def lua_str(s: str) -> str:
-    return '"' + s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+    # 0.6.0: every control character is escaped. A bare CR (a CRLF readme text in the credits)
+    # ends a quoted Lua string with "unfinished string", so main.lua did not load at all.
+    out = s.replace("\\", "\\\\").replace('"', '\\"').replace("\r\n", "\n").replace("\n", "\\n")
+    out = "".join(f"\\{ord(c):03d}" if ord(c) < 32 or ord(c) == 127 else c for c in out)
+    return '"' + out + '"'
 
 
 def atomic_write_bytes(p: Path, data: bytes, verify: bool = False) -> None:
@@ -871,7 +875,9 @@ def build(src: Path, writer: Writer, name: str, *, data_prefix: str = "", slug: 
         res.aliases.append((n, a, status))
 
     # 4. loader, metadata, runtime
-    probe = bool(scan.settings.get("groups"))
+    # a settings-only MENU script (omwcompat 0.6.0) is hosted only through the settings probe, so a
+    # mod with one always gets probeSettings, even when its page registration is all the scanner saw
+    probe = bool(scan.settings.get("groups")) or any(not why for why in getattr(scan, "menu_settings", {}).values())
     cfg = None
     if accepted:
         mcm = (sidecar or {}).get("mcm", {})

@@ -1,4 +1,25 @@
-# Corpus scan coverage (omwcompat 0.4.0)
+# Corpus scan coverage (omwcompat 0.6.0)
+
+## Nexus survey mods (omwcompat 0.6.0)
+
+Produced with `bin/omw2mwse scan --json --no-installs --no-openmw <mod>` over copies extracted
+from the eight Nexus archives downloaded on 2026-12-07 (omw2mwse 0.3.2 / omwcompat 0.6.0).
+
+| Mod | API uses OK | Verdict | Blocked with 0.5.5 by |
+|---|---:|---|---|
+| CreatureFatigueFix | 3/3 | **ready** | (ready) |
+| DynamicMoragTongArmor | 26/26 | **ready** | (ready) |
+| ResetServiceProviders | 46/46 | **ready** | MENU script (optional `I.FollowerDetectionUtil` warning stays) |
+| SneakFatigueDrain | 16/16 | **ready** | `getCurrentSpeed`, `getEncumbrance`, MENU script |
+| AlarmedMorrowind | 25/25 | **ready** | MENU script |
+| DaedraUseBoundEquipment | 42/42 | **ready** | `Creature.TYPE.Daedra`, `LevelledCreature.records`, MENU script |
+| StolenGoodsProgression | 13/13 | **ready** | `Lockable.setTrapSpell` |
+| ShelfControl | 56/56 | **ready** | `I.Crimes.commitCrime`, `OFFENSE_TYPE.Theft` |
+
+All five MENU scripts only register settings. Packaged and loaded together in the MWSE mock they
+log no errors, and their settings reach the MCM.
+
+## Corpus (omwcompat 0.4.0)
 
 Produced with `OMW2MWSE_OPENMW=none bin/omw2mwse scan corpus --corpus` over the 25 corpus mods
 (LTLO included) on 2026-11-26 with omw2mwse 0.3.0 / omwcompat 0.4.0. "API uses OK" counts uses
@@ -64,7 +85,8 @@ Counts are numbers of mods, out of 25:
 | `self.type.sendMenuEvent` | 2 |
 | `onTeleported` | 2 |
 
-MENU scripts (9 mods; mostly settings pages built with `ui` layouts) block the most mods,
+MENU scripts (9 mods; mostly settings pages built with `ui` layouts) block the most mods
+(0.6.0 accepts a MENU script that only registers settings; these 9 do more),
 then `I.UI` / `ui` layouts (HUDs, windows) and magic effects (`core.magic`, `activeSpells`,
 `activeEffects`); `openmw.animation` blocks 5. None of these is in scope for 0.4.0.
 

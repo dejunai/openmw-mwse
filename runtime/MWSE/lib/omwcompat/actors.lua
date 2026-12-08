@@ -104,11 +104,29 @@ end
 
 ---------------------------------------------------------------- AI stats
 local AISTATS = { fight = "fight", flee = "flee", alarm = "alarm", hello = "hello" }
+-- 0.6.0: OpenMW keeps a base AI value per actor; MWSE has the record's (shared by every instance)
+-- and one live value on the mobile. A base written by a script is kept per reference in
+-- ref.data.omwcompat_aiBase (saved with the game), so base reads it back and a second write of the
+-- same base does not stack (Alarmed Morrowind writes it on every load).
+local function aiBaseOverride(ref, key)
+    local ok, v = pcall(function() local d = objects.hasLuaData(ref) and ref.data; return d and d.omwcompat_aiBase and d.omwcompat_aiBase[key] end)
+    return ok and type(v) == "number" and v or nil
+end
+local function setAiBaseOverride(ref, key, v)
+    pcall(function()
+        local d = ref.data
+        d.omwcompat_aiBase = d.omwcompat_aiBase or {}
+        d.omwcompat_aiBase[key] = v
+        ref.modified = true
+    end)
+end
 local function aiStat(key)
     return function(actor)
         local _, ref = mobileOf(actor)
         if not ref then error("types.Actor.stats.ai." .. key .. ": invalid actor", 2) end
         local function base()
+            local over = aiBaseOverride(ref, key)
+            if over then return over end
             local b = baseObject(ref)
             local ok, v = pcall(function() return b.aiConfig[key] end)
             return ok and v or 0
@@ -130,12 +148,49 @@ local function aiStat(key)
                 if not m2 then error("types.Actor.stats.ai." .. key .. ": actor is not active", 2) end
                 -- MWSE keeps one live value per actor; the record base is shared by every instance.
                 if k == "modifier" then m2[key] = base() + v
-                elseif k == "base" then m2[key] = v + (modified() - base())
+                elseif k == "base" then
+                    local mod = modified() - base()
+                    m2[key] = v + mod
+                    setAiBaseOverride(ref, key, v)
                 else error("omwcompat: AI stat field " .. tostring(k) .. " is not writable", 2) end
             end,
         })
     end
 end
+
+---------------------------------------------------------------- movement, encumbrance (0.6.0)
+-- getCurrentSpeed(actor): the length of the mobile's velocity while it has a movement flag
+-- (forward, back, left, right, jumping, falling, swimming, flying); 0 when it stands still or is
+-- not active. getEncumbrance(actor): the weight it carries (mobile.encumbrance.current, Burden and
+-- Feather included like OpenMW); getCapacity(actor): mobile.encumbrance.base.
+local MOVE_FLAGS = { "isMovingForward", "isMovingBack", "isMovingLeft", "isMovingRight", "isJumping", "isFalling",
+    "isSwimming", "isFlying" }
+local function moving(mob)
+    for _, f in ipairs(MOVE_FLAGS) do
+        local ok, v = pcall(function() return mob[f] end)
+        if ok and v == true then return true end
+    end
+    return false
+end
+function M.getCurrentSpeed(actor)
+    local mob, ref = mobileOf(actor)
+    if not ref then error("types.Actor.getCurrentSpeed: invalid actor", 2) end
+    if not mob or not moving(mob) then return 0 end
+    local ok, v = pcall(function() return mob.velocity end)
+    if not ok or not v then return 0 end
+    local x, y, z = v.x or v[1] or 0, v.y or v[2] or 0, v.z or v[3] or 0
+    local s = math.sqrt(x * x + y * y + z * z)
+    if s ~= s then return 0 end
+    return s
+end
+local function encumbrance(actor, field, fname)
+    local mob, ref = mobileOf(actor)
+    if not ref then error("types.Actor." .. fname .. ": invalid actor", 3) end
+    local ok, v = pcall(function() return mob and mob.encumbrance and mob.encumbrance[field] end)
+    return ok and tonumber(v) or 0
+end
+function M.getEncumbrance(actor) return encumbrance(actor, "current", "getEncumbrance") end
+function M.getCapacity(actor) return encumbrance(actor, "base", "getCapacity") end
 
 function M.isDead(actor)
     local mob, ref = mobileOf(actor)
@@ -647,6 +702,9 @@ function M.extendTypes(types)
         if T then
             rawset(T, "stats", (T == types.NPC or T == types.Player) and npcStats or stats)
             T.isDead = M.isDead
+            T.getCurrentSpeed = M.getCurrentSpeed
+            T.getEncumbrance = M.getEncumbrance
+            T.getCapacity = M.getCapacity
             T.EQUIPMENT_SLOT = SLOT
             T.STANCE = STANCE
             T.getEquipment = M.getEquipment
@@ -666,6 +724,8 @@ function M.extendTypes(types)
         types.Player.addTopic = M.addTopic
         types.Player.setCrimeLevel = M.setCrimeLevel
         types.Player.quests = M.quests
+        -- 0.6.0: I.Crimes offense types (OpenMW's values)
+        types.Player.OFFENSE_TYPE = { Theft = 0, Assault = 1, Murder = 2, Trespassing = 3, SleepingInOwnedBed = 4, Pickpocket = 5 }
     end
     for _, T in ipairs({ types.NPC, types.Player }) do
         if T then
